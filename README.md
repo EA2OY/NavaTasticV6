@@ -57,7 +57,7 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 | | Base | Para qué | Dónde |
 | :--- | :--- | :--- | :--- |
 | ✅ **V5.3.1** | Meshtastic 2.7.26 | **Repetidores de verdad.** Duerme y despierta bien | [Release](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (sale elegida) |
-| 🧪 **V6.1 beta** | Meshtastic 2.8.3 | Pruebas en casa y en banco. Solo placas nRF52840 de momento | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
+| 🧪 **V6.1 beta** | Meshtastic 2.8.3 | Pruebas en casa y en banco. Las Heltec V3 y V4, sin despertar por batería | [Release y changelog](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
 | ⛔ **V6** | Meshtastic 2.8.0 | Sustituida por la V6.1. Ya no está en el flasher | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6) |
 
 **Novedades de la V6.1**
