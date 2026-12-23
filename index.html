@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Malla viva NavaTastic</title>
+<meta name="description" content="Simulador de una malla LoRa de Meshtastic: manda un mensaje y mira cómo salta de cumbre en cumbre, prueba los roles y aguanta cinco días sin sol.">
+<meta property="og:type" content="website"><meta property="og:locale" content="es_ES"><meta property="og:title" content="NavaTastic: una malla que aguanta en el monte"><meta property="og:description" content="Simulador de una malla LoRa de Meshtastic: manda un mensaje y mira cómo salta de cumbre en cumbre, prueba los roles y aguanta cinco días sin sol."><meta property="og:url" content="https://ea2oy.github.io/NavaTasticV6/"><meta property="og:image" content="https://ea2oy.github.io/NavaTasticV6/portada.jpg"><meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://ea2oy.github.io/NavaTasticV6/"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317142e'/%3E%3Cpath d='M3 27 16 11l13 16z' fill='%23b9b0ff'/%3E%3Ccircle cx='16' cy='8' r='3' fill='%23ff7a55'/%3E%3Cpath d='M9 8a7 7 0 0 1 14 0' fill='none' stroke='%23ff7a55' stroke-width='2'/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17142e);--ink:light-dark(#211c44,#f3f0ff);--mut:light-dark(#5d5880,#b5afd6);--line:light-dark(#d9d5e8,#3a3560);--hot:light-dark(#d23f1c,#ff7a55);--field:light-dark(#f1eef8,#221e42);--v:light-dark(#4a3fa8,#b9b0ff);--lo:light-dark(#cfc8e8,#2a2552);--hi:light-dark(#ffffff,#6c62a6);--iso:light-dark(#8f86bd,#8b80c4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:22px max(5vw,16px);max-width:1360px;margin:auto}
+nav{display:flex;flex-wrap:wrap;gap:4px 22px;padding-bottom:0}nav a{color:var(--ink);padding:10px 0;font-weight:600}nav a[aria-current]{text-decoration:none;border-bottom:3px solid var(--hot)}
+h1{font-size:clamp(30px,4.6vw,48px);line-height:1.05;margin:4px 0 8px;font-weight:800}h2{font-size:24px;line-height:1.15;margin:0 0 12px}
+p{max-width:68ch;margin:0 0 12px}.hint{color:var(--mut);font-size:15px;margin:8px 0 0}
+#app{display:grid;grid-template-columns:minmax(0,1fr) 300px;background:var(--field)}
+#map{display:block;width:100%;aspect-ratio:1000/620;touch-action:none;cursor:pointer}
+#side{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button,select,input[type=text]{font:600 16px Overpass,"Segoe UI",sans-serif;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:6px 14px}
+button{cursor:pointer}.main{background:var(--hot);border-color:var(--hot);color:light-dark(#fff,#17142e)}
+button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:-1px}
+label{font-weight:600;display:block}label select{width:100%;margin-top:4px}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+input[type=range]{width:100%;accent-color:var(--hot);height:30px;margin:0}
+#now{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:16px;margin:0}
+#now div{border-top:3px solid var(--ink);padding-top:6px}#now dt{color:var(--mut);font-size:15px}#now dd{margin:0;font-size:32px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+#res{display:grid;gap:14px}#res .r{display:grid;grid-template-columns:minmax(130px,230px) minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:center}
+.b{height:26px;background:var(--field);position:relative}.b i{position:absolute;inset:0 auto 0 0;background:var(--v)}.b.e i{background:var(--hot)}.b span{position:absolute;left:8px;top:1px;font-weight:600;color:var(--ink);background:var(--bg);padding:0 6px;border-radius:4px;line-height:24px;font-size:14px}
+#con{font:15px/1.5 ui-monospace,Consolas,monospace;background:#17142e;color:#f3f0ff;padding:14px 16px;height:260px;overflow:auto;overflow-wrap:anywhere;margin-top:12px}#con b{color:#ff9a7c;font-weight:600}#con em{font-style:normal;color:#b9b0ff}
+#cmd{flex:1 1 220px}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:36px}.tint{background:var(--field)}
+@media(max-width:820px){#app{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){#res .r{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#res .r b{grid-column:1/-1}}
+#app{display:block;position:relative;background:#5f7fd0}
+#map{height:clamp(600px,82vh,820px);aspect-ratio:auto}
+#top{position:absolute;left:max(4vw,16px);top:10px;color:#fff;max-width:calc(100% - 32px);text-shadow:0 1px 12px #17142ecc;pointer-events:none}#top a,#top button{pointer-events:auto}
+#top nav{display:flex;flex-wrap:wrap;gap:2px 22px;padding:0;align-items:center}#top nav a{color:#fff}#top nav b{font-weight:800;font-size:18px}#top h1{margin:14px 0 8px}#top p{font-size:17px}
+#tour button{background:#17142ed9;color:#fff;border-color:#ffffff66;text-shadow:none}#tour button[aria-pressed=true]{outline-color:#fff}
+#side{display:flex;flex-flow:row wrap;align-items:end;gap:14px 20px;background:var(--field);padding:16px max(5vw,16px)}#side>div:first-child{flex:1 1 210px;align-self:center}#side label{flex:1 1 150px;max-width:260px}
+#side h2{margin:0}#inf{color:var(--mut);font-size:15px;margin:2px 0 0}
+#nuevo{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:26px 36px}#nuevo h3{font-size:19px;margin:0 0 4px}#nuevo p{margin:0}
+#top h1,#top p{transition:opacity .3s}#top.cerca h1,#top.cerca p{opacity:0;visibility:hidden}
+@media(max-width:820px){#map{height:min(78vh,620px)}#side label{max-width:none}#top h1{font-size:30px}#tour{flex-wrap:nowrap;overflow-x:auto;padding:3px}#tour button{flex:none}#top p{display:none}}
+#est{background:#1c2a63;color:#fff}#est p{color:#fff}#est .hint{color:#c9d2f7}#agua{display:block;width:100%;max-width:1360px;margin:auto;aspect-ratio:1000/620;cursor:pointer}#est label{display:flex;gap:8px;align-items:center}#est label select{width:auto;margin:0}#eco{font-size:19px;font-weight:600;min-height:3em}
+#ley{list-style:none;display:flex;flex-wrap:wrap;gap:6px 22px;padding:0;margin:0 0 10px}#ley li::before{content:"";display:inline-block;width:18px;height:11px;border-radius:50%;background:var(--c);border:1px solid #fff9;margin-right:8px}
+#con2{font-size:15px;font-weight:600;margin:4px 0 0}
+#via ol{list-style:none;margin:0;padding:0}#via li{display:grid;grid-template-columns:120px 130px 70px 100px minmax(0,1fr) 50px;gap:12px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}#via li i{height:12px;background:var(--field);position:relative}#via u{position:absolute;top:0;width:12px;height:12px;border-radius:50%;background:var(--hot)}
+#aire{background:light-dark(#ffe066,#0f3d4a)}#aire .hint,#aire a{color:inherit}#aire button{background:var(--bg)}#aj{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px 22px;margin:18px 0}.oc{height:44px;background:var(--bg)}.oc i{display:block;height:100%;background:var(--hot);transition:width .3s}#oc p{font-size:19px;margin-top:8px}#oc b{font-size:32px}
+@media(max-width:760px){#via li{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:0 12px}#via li i{display:none}#via li span:nth-of-type(3){grid-column:1}}
+#opt{margin-top:8px;background:#ffe066;color:#17142e;border-color:#ffe066}#opt[hidden]{display:none}
+a{color:var(--v)}#nuevo{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}#con{height:auto;min-height:92px;max-height:260px}#con:empty::before{content:"Aquí salen las respuestas de los nodos. Prueba una de las órdenes de arriba.";color:#b5afd6}
+#rolbox h3{font-size:19px;margin:28px 0 6px}#sitios{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}#sitios button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 8px;background:var(--field);line-height:1.25}#sitios canvas{width:120px;height:100px;max-width:100%}
+#rolsi{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 24px;align-items:center;margin-top:16px;min-height:76px}#rolsi strong{font-size:clamp(24px,3.4vw,36px);line-height:1.1;color:var(--hot)}#rolsi p{margin:0}
+#carr{list-style:none;margin:14px 0;padding:0;--f:100%}#carr li{display:grid;grid-template-columns:220px minmax(0,1fr) 230px;gap:14px;align-items:center;padding:7px 8px;border-radius:8px}#carr li.sel{background:var(--field)}#carr b{font-weight:600}#carr span{font-size:15px}
+.pista{position:relative;height:28px;border-bottom:1px solid var(--line)}.pista i{position:absolute;top:3px;height:22px;border-radius:4px}.turno{background:light-dark(#dcd6f3,#3b3570)}.ve{position:absolute;inset:0;clip-path:inset(-4px var(--f) -4px 0)}.tx{background:var(--hot)}.tx.o{background:light-dark(#e0b100,#ffe066)}#carr .ca{width:14px;height:14px;top:7px;margin-left:-7px;border-radius:50%;background:var(--bg);border:3px solid var(--ink)}
+.eje .pista{border:0;height:20px}.eje u{position:absolute;text-decoration:none;font-size:14px;color:var(--mut);border-left:1px solid var(--line);padding-left:4px}#ctl label{flex:0 1 340px}
+#duo{display:grid;grid-template-columns:1fr 1fr;gap:28px}#duo canvas{display:block;width:100%;aspect-ratio:1000/620;margin:10px 0;border-radius:8px}.cif{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 8px}.cif dt{color:var(--mut);font-size:15px}.cif dd{margin:0;font-size:26px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}#duo p{min-height:3em;margin:0 0 8px}#duelo{font-size:19px;font-weight:600;margin:18px 0 0;min-height:1.5em}
+#side #msgl{flex:2 1 230px;max-width:420px}#msgl input{width:100%;margin-top:4px}
+@media(max-width:760px){#sitios{grid-template-columns:1fr 1fr}#rolsi{grid-template-columns:1fr}#carr li{grid-template-columns:1fr auto;gap:2px 10px}#carr .pista{grid-column:1/-1;grid-row:2}#carr span{text-align:right}#duo{grid-template-columns:1fr}#duo p{min-height:0}}
+#hud{background:light-dark(#fff,#17142e);padding:16px max(5vw,16px);border-bottom:1px solid var(--line)}#hud .hf{display:flex;flex-wrap:wrap;gap:12px 24px;justify-content:space-between;align-items:center}#hud .hf>div:first-child{flex:1 1 340px}#hud h2{margin:0 0 4px}#hud p{margin:0}#hud p[aria-live]{min-height:3em}#tira{display:block;width:100%;height:92px;margin:10px 0 0;border-radius:6px}#hud .hint{margin-top:8px;max-width:110ch}
+</style></head><body>
+<main>
+<section id="app">
+<canvas id="map" aria-label="Sierra en relieve con repetidores, azoteas y personas con su nodo"></canvas>
+<header id="top"><nav aria-label="Simuladores"><b>NavaTastic V6.1</b><a href="invierno.html">Invierno en el monte</a><a href="emulador.html">V5.3.1 frente a V6.1</a><a href="https://ea2oy.github.io/NavaTastic-Flasher/">Grabar un nodo</a><a href="https://github.com/EA2OY/NavaTasticV6">GitHub</a></nav>
+<h1>Una malla que aguanta en el monte</h1><p>Esta sierra es una malla LoRa en marcha. Manda un mensaje y síguelo de cumbre en cumbre.</p>
+<div class="row" id="tour"></div></header>
+<section id="hud" aria-label="Aventura en curso" hidden></section>
+<div id="side">
+<div><h2 id="nm"></h2><p id="inf"></p><p id="con2"></p><button id="opt" hidden></button></div>
+<div class="row"><button class="main" id="send">Enviar mensaje</button><button id="near">Acercarse</button></div>
+<label id="msgl">Mensaje<input type="text" id="txt" maxlength="200" autocomplete="off" value="¿Hay alguien en la cumbre?"></label>
+<label>Rol<select id="role"></select></label>
+<label id="rl">set_relay (V6.1)<select id="relay"><option value="normal">normal</option><option value="text">text: repite siempre los textos</option><option value="always">always: lo repite todo</option></select></label>
+<label>Ver en el mapa<select id="vista"><option value="msg">los mensajes</option><option value="cob">dónde se oye este nodo</option><option value="traf">quién ocupa el aire</option></select></label>
+<label>Cielo<select id="cielo"><option value="">como tu pantalla</option><option value="dia">de día</option><option value="noche">de noche</option><option value="nieve">nevando</option></select></label>
+<div class="row" id="av"><button id="temB">Cinco días sin sol</button><button id="ponB">Pon tu repetidor</button></div>
+<div class="row"><button id="traf" aria-pressed="false">Tráfico continuo</button><button id="onoff">Apagar nodo</button></div>
+<label>Velocidad <span id="spo"></span><input type="range" id="sp" min="0" max="4" step="1"></label>
+</div></section>
+<section class="band"><dl id="now"></dl>
+<p class="hint">Arrastra un nodo para moverlo y el fondo para desplazarte; con la rueda o dos dedos te acercas. Triángulo amarillo: su rol no encaja con el sitio. Anillo naranja: el origen emite. Violeta: alguien repite. Línea: lo ha recibido. Aspa: dos emisiones chocan. Punto hueco: iba a repetir y se calla porque ya oyó a otros.</p>
+<h2 style="margin-top:28px">El viaje del mensaje</h2><div id="via"></div></section>
+<section id="est"><div class="band"><h2>La piedra en el estanque</h2><p>Un mensaje de Meshtastic no viaja derecho hasta la otra persona. Cae al agua: lo oyen todos los que están cerca y cada uno puede lanzar su propia onda, también cuando va dirigido a una sola persona.</p>
+<div class="row"><button class="main" id="tirar">Tirar la piedra</button><label>Mensaje para <select id="para"></select></label></div></div>
+<canvas id="agua" aria-label="Estanque: cada nodo que emite levanta ondas"></canvas>
+<div class="band"><p id="eco" aria-live="polite"></p><ul id="ley"><li style="--c:#ffe066">Lo envía</li><li style="--c:#ff7a45">Lo oye y lo repite</li><li style="--c:#b9b0ff">Lo oye</li><li style="--c:#17142e">Se calla: ya lo oyó repetido</li></ul>
+<p class="hint">Toca cualquier nodo para que lo envíe. Cada nodo usa aquí el rol que aconseja meshtastic.es. Va cinco veces más lento que en la radio, y la confirmación espera tres segundos para que se distinga de la primera onda. Cada repetición gasta un salto; con los tres gastados, la onda muere. En la malla real, un mensaje privado puede aprender el camino y dejar de repetirse por todas partes, pero lo siguen oyendo todos los que están cerca de quien emite.</p></div></section>
+<section class="band" id="rolbox"><h2>¿Qué rol le pongo a mi nodo?</h2>
+<p>Depende de dónde esté. Elige el sitio:</p>
+<div id="sitios"></div><div id="rolsi" aria-live="polite"></div>
+<h3>El mismo mensaje, según el rol</h3>
+<p>Cinco nodos en el mismo punto oyen el mismo mensaje a la vez. La franja clara es el rato en el que a cada uno le puede tocar hablar; se sortea para no pisarse.</p>
+<ol id="carr"></ol>
+<div class="row" id="ctl"><button class="main" id="otra">Otro mensaje</button><label>Señal con la que llega: <span id="seno">justa, −2 dB</span><input type="range" id="sen" min="-7" max="10" value="-2"></label></div>
+<p class="hint">Cuanto mejor le llega a un nodo, más espera: así repite antes el que está lejos, que es quien lleva el mensaje más allá. Un ROUTER no espera ni se calla nunca; por eso solo ayuda donde de verdad se le oye. Los tiempos son los del firmware.</p></section>
+<section class="tint" id="dos"><div class="band"><h2>Dos repartos de roles, frente a frente</h2>
+<p>La misma sierra y el mismo mensaje, con dos repartos de roles. Cambia cualquiera de los dos y compara. Lo bueno es que lo reciban todos hablando lo menos posible.</p>
+<div id="duo"><div><label>A la izquierda<select id="pa"></select></label><canvas id="ma" aria-label="Mapa del plan de la izquierda"></canvas><dl class="cif" id="oa"></dl><p id="qa"></p><button id="va">Ponerlo en la sierra</button></div>
+<div><label>A la derecha<select id="pb"></select></label><canvas id="mb" aria-label="Mapa del plan de la derecha"></canvas><dl class="cif" id="ob"></dl><p id="qb"></p><button id="vb">Ponerlo en la sierra</button></div></div>
+<p id="duelo" role="status"></p><p class="hint">Triángulos: repetidores. Puntos: personas y azoteas. Naranja: ya lo tiene. Aspa amarilla: dos emisiones chocan. Va cuatro veces más lento que en la radio y usa los nodos tal como los tengas en la sierra de arriba.</p></div></section>
+<section id="aire"><div class="band"><h2>Deja sitio a los mensajes</h2>
+<p>Cada nodo anuncia por su cuenta quién es, dónde está y cuánta batería tiene. En una malla grande, casi todo el tráfico es eso. Si espacias los avisos, queda aire para hablar.</p>
+<div class="row" id="pre"></div><div id="aj"></div><div id="oc" role="status"></div>
+<p class="hint">Cálculo para SFNarrow, suponiendo que en cada punto se oyen cinco copias de cada aviso. En mallas grandes el firmware ya alarga algunos intervalos por su cuenta, así que «de fábrica» es el peor caso. Un nodo que se mueve puede enviar su posición cada hora; menos, no. Las marcas de posición, mejor todas apagadas. Los consejos completos están en <a href="https://meshtastic.es/docs/buenas-practicas/">meshtastic.es</a>.</p></div></section>
+<div class="tint"><section class="band"><h2>Consola de flota /nava</h2>
+<p>La orden sale del nodo seleccionado por el canal privado de flota y la obedece quien la recibe. Prueba <code>wipe CONFIRM</code> en las dos versiones.</p>
+<form class="row" id="f"><input type="text" id="cmd" aria-label="Orden /nava" autocomplete="off"><select id="ver" aria-label="Versión"><option value="6">V6.1</option><option value="5">V5.3.1</option></select><button class="main">Enviar</button></form>
+<div class="row" id="ej" style="margin-top:10px"></div><div id="con" role="log" aria-label="Respuestas"></div><div class="row" style="margin-top:12px"><button id="reset">Restaurar la malla</button></div></section></div>
+<section class="band"><h2>Qué trae la V6.1 para un nodo que vive solo</h2><div id="nuevo">
+<div><h3>Duerme antes de agotarse</h3><p>Con la batería baja se apaga del todo y espera a que el sol la suba. Míralo en la sierra con «Cinco días sin sol», o <a href="invierno.html">pruébalo durante un invierno</a>. El arreglo de la V6.1 está pendiente de confirmar en banco: hasta entonces, para un repetidor de verdad usa la V5.3.1.</p></div>
+<div><h3>Cuida la memoria flash</h3><p>Sin escrituras periódicas: solo graba cuando cambia algo que hay que conservar.</p></div>
+<div><h3>Se gobierna por radio</h3><p>Más de 60 órdenes <code>/nava</code>, por privado o por un canal cifrado de flota, sin subir al monte.</p></div>
+<div><h3>Repite cuando hace falta</h3><p><code>set_relay text</code> hace que un repetidor no se calle con los textos, sin convertirlo en ROUTER.</p></div></div></section>
+<section class="band two"><div><h2>Sacado del firmware</h2><p>Los tiempos de espera según la señal y el rol, cuándo un nodo cancela su repetición, <code>set_relay</code>, los saltos que no se gastan entre routers favoritos y qué órdenes <code>/nava</code> exigen <code>!ID</code>. Son las reglas de NavaTastic V6.1 sobre Meshtastic 2.8.3, reescritas para el navegador.</p></div>
+<div><h2>Inventado para la simulación</h2><p>El terreno, los nombres, el alcance de radio y los choques. Los favoritos de un CLIENT_BASE son aquí los nodos de mano a los que oye directamente. Sirve para comparar ideas, no para predecir la cobertura de tu malla.</p><p>La V6.1 está en pruebas. La malla de verdad se puede ver en el <a href="https://mapa.meshtastic.es/">mapa</a> y el <a href="https://meshview.meshtastic.es/">MeshView</a> de la comunidad, que han inspirado las vistas de alcance y tráfico y el aviso de nodos sin optimizar. La versión publicada está en <a href="https://github.com/EA2OY/NavaTasticV6">GitHub</a>.</p><p class="hint">NavaTastic es un proyecto independiente, sin vínculo oficial con Meshtastic ni con meshtastic.es.</p></div></section>
+</main>
+<script src="motor.js"></script><script src="nodos.js"></script><script src="sierra.js"></script><script src="estanque.js"></script>
+<script>
+{
+const {Mesh,height,W,H,SNR_MIN,nava}=Motor,$=i=>document.getElementById(i),cv=$('map'),calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const SPD=[.1,.25,.5,1,4],ROLES=['CLIENT','CLIENT_MUTE','CLIENT_BASE','ROUTER','ROUTER_LATE'];
+let nodes=Nodos.lista(),sel=nodes[6],fx=[],traf=false,spd=1,plan='Como aconseja meshtastic.es',S,vista='msg',C={},lastP=null,mesh;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+const log=h=>{const c=$('con');c.insertAdjacentHTML('beforeend',`<div>${h}</div>`);while(c.childElementCount>120)c.firstChild.remove();c.scrollTop=1e6};
+function on(k,e){const t=mesh.t;
+ if(k==='tx')fx.push({k,n:e.n,t0:t,t1:e.t1+700,o:e.f.p.from===e.n});
+ if(k==='rx'){fx.push({k,a:e.f.relay,b:e.n,o:e.f.relay===e.f.p.from,t0:t,t1:t+2600});if(e.f.p.data&&e.f.p.data.line)orden(e.n,e.f.p)}
+ if(k==='coll')fx.push({k,n:e.m,t0:t,t1:t+900});
+ if(k==='cancel')fx.push({k,n:e.n,t0:t,t1:t+1800});}
+function nueva(){mesh=new Mesh(nodes,{seed:Date.now()&65535,on});fx=[];lastP=null}
+function orden(n,p){const r=nava(n,p.data.line,p.data.v5);if(!r)return;const who=`<b>${esc(n.name)}</b> `;if(r.err)return log(who+esc(r.text));
+ const [c,a]=r.cmd.split(' ');let m='OK (simulado): '+r.cmd;
+ if(c==='ping')m='PONG';else if(c==='good_practices')m='OK: BUENAS PRACTICAS APLICADAS (NodeInfo/pos >= 72h, pos inteligente OFF, telemetria >= 24h)';else if(c==='status')m='NavaTastic '+(p.data.v5?'V5.3.1':'V6.1')+' | rol '+n.role+' | relay '+n.relay;
+ else if(c==='set_relay'&&['normal','text','always'].includes(a)){n.relay=a;m='OK: SET_RELAY '+a}
+ else if(c==='set_role'&&['client','mute','router'].includes(a)){n.role={client:'CLIENT',mute:'CLIENT_MUTE',router:'ROUTER'}[a];m='OK: ROL '+n.role}
+ else if(c==='txoff'){n.txoff=true;m='OK: TX APAGADO'}else if(c==='txon'){n.txoff=false;m='OK: TX ENCENDIDO'}
+ else if(c==='wipe'||c==='full_reset'){if(a!=='CONFIRM')m='ERR: COMANDO DESTRUCTIVO. Requiere: /nava '+c+' CONFIRM';else{mesh.at(mesh.t+3000,()=>{n.off=true;mesh.clear(n);side()});m='BORRANDO EL NODO...'}}
+ log(who+esc(m));side()}
+const night=()=>getComputedStyle(document.body).color.match(/[\d.]+/)[0]>120;
+function draw(t){S.begin();if(vista==='cob'&&!sel.off){const q=S.cobertura(sel);if(q!==draw.q){draw.q=q;side()}}const g=S.g,now=mesh.t,sc=Math.max(1,S.k(sel)*1.3),far=S.cam.z<2.4;
+ if(far){g.lineWidth=1.3;g.strokeStyle='#fff';g.globalAlpha=.55;g.setLineDash([3,6]);const a=S.ant(sel);nodes.forEach(n=>{if(n!==sel&&!n.off&&!sel.off&&mesh.s(sel,n)>=SNR_MIN){const b=S.ant(n);g.beginPath();g.moveTo(...a);g.lineTo(...b);g.stroke()}});g.setLineDash([])}
+ if(vista==='traf'){const o=nodes.map((_,i)=>mesh.air.reduce((a,x)=>a+(x[2]===i?x[1]-x[0]:0),0)),mx=Math.max(1,...o);nodes.forEach((n,i)=>{if(!o[i])return;const[x,y]=S.pt(n.x,n.y),r=(18+70*Math.sqrt(o[i]/mx))*Math.min(3,Math.sqrt(S.cam.z))*Math.max(.7,S.fit),h=g.createRadialGradient(x,y/.55,0,x,y/.55,r);h.addColorStop(0,'#ff4a1ae6');h.addColorStop(.5,'#ff9a3c99');h.addColorStop(1,'#ffe06600');g.save();g.scale(1,.55);g.fillStyle=h;g.beginPath();g.arc(x,y/.55,r,0,7);g.fill();g.restore()})}
+ fx=fx.filter(e=>e.t1>now);g.globalAlpha=1;
+ for(const n of nodes.slice().sort((a,b)=>a.y-b.y))S.nodo(n,t,{tx:n.busy>now,got:lastP&&lastP.got.has(n)});
+ for(const e of fx){const f=(now-e.t0)/(e.t1-e.t0);g.globalAlpha=1-f;
+  if(e.k==='tx'){const[x,y]=S.ant(e.n);g.strokeStyle=e.o?'#ff7a45':'#fff';for(const o of[0,.22,.44]){const r=Math.max(0,f-o)*Math.min(520,150*S.fit*Math.sqrt(S.cam.z));if(r){g.lineWidth=5*(1-f)+1;g.beginPath();g.ellipse(x,y,calm?40:r,calm?26:r*.62,0,0,7);g.stroke()}}}
+  if(e.k==='rx'){const a=S.ant(e.a),b=S.ant(e.b),h=Math.min(1,(now-e.t0)/260),mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-Math.hypot(b[0]-a[0],b[1]-a[1])*.13,q=u=>[(1-u)**2*a[0]+2*u*(1-u)*mx+u*u*b[0],(1-u)**2*a[1]+2*u*(1-u)*my+u*u*b[1]];g.strokeStyle=e.o?'#ff7a45':'#fff';g.lineWidth=3;g.beginPath();g.moveTo(...a);for(let u=.05;u<=h+.001;u+=.05)g.lineTo(...q(u));g.stroke();if(h<1){g.fillStyle='#ffe066';g.beginPath();g.arc(...q(h),6,0,7);g.fill()}}
+  if(e.k==='coll'){const[x,y]=S.ant(e.n);g.strokeStyle='#ffe066';g.lineWidth=3.5;g.beginPath();for(const s of[1,-1]){g.moveTo(x-9*sc,y-s*9*sc);g.lineTo(x+9*sc,y+s*9*sc)}g.stroke()}
+  if(e.k==='cancel'){const[x,y]=S.ant(e.n);g.strokeStyle='#17142e';g.lineWidth=5;g.beginPath();g.arc(x,y,11*sc,0,7);g.stroke();g.strokeStyle='#fff';g.lineWidth=2;g.stroke()}}
+ g.globalAlpha=1;g.textAlign='center';g.lineJoin='round';
+ for(const n of nodes){const[x,y]=S.pt(n.x,n.y),got=lastP&&(lastP.from===n||lastP.got.has(n)),tag=n.off?(n.dormido?'dormido':'apagado'):n.role==='CLIENT_MUTE'&&n!==sel&&Nodos.encaja(n)?'':n.role==='CLIENT'?(n.relay==='normal'?'':'relay '+n.relay):n.role;
+  if(!(n.kind==='rep'||n===sel||!far||S.w>900))continue;const l=n.name+(tag?' · '+tag:'');g.font=(n===sel?'800':'600')+' 14px Overpass, sans-serif';const w=g.measureText(l).width+14;g.fillStyle=got?'#ff7a45':n===sel?'#fff':'#17142ec0';g.beginPath();g.roundRect(x-w/2,y+7,w,21,6);g.fill();g.fillStyle=got||n===sel?'#17142e':'#fff';g.fillText(l,x,y+22.500);if(!Nodos.encaja(n)&&!n.off){const a=x+w/2+11,b=y+26;g.fillStyle='#ffe066';g.strokeStyle='#17142e';g.lineWidth=2;g.beginPath();g.moveTo(a,b-17);g.lineTo(a+10,b);g.lineTo(a-10,b);g.closePath();g.stroke();g.fill();g.fillStyle='#17142e';g.fillRect(a-1,b-11,2,6);g.fillRect(a-1,b-3.5,2,2)}}}
+function stats(){const p=lastP,n=nodes.filter(x=>!x.off).length-1,u=Math.round(mesh.util());
+ if(p&&stats.k!==p.id+'/'+p.got.size){stats.k=p.id+'/'+p.got.size;viaje()}$('now').innerHTML=[['Lo tienen',p?p.got.size+' de '+n:'–'],['Emisiones',p?p.tx:'–'],['Último en llegar',p&&p.got.size?((Math.max(...[...p.got.values()].map(q=>q.t))-p.t0)/1000).toFixed(1).replace('.',',')+' s':'–'],['Choques',mesh.coll],['Canal ocupado',u+' %']].map(([a,b])=>`<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}
+function viaje(){const p=lastP;if(!p)return;const q=[...p.got].sort((a,b)=>a[1].t-b[1].t),mx=Math.max(1500,...q.map(x=>x[1].t-p.t0)),no=nodes.filter(n=>n!==p.from&&!n.off&&!p.got.has(n));
+ $('via').innerHTML=`<p><b>${esc(p.from.name)}</b> lo envía: ${p.bytes} bytes, ${(Motor.airtime(p.bytes)/1000).toFixed(2).replace('.',',')} s en el aire cada vez que alguien lo repite. ${no.length?'Aún no lo tienen: '+no.map(n=>esc(n.name)).join(', ')+'.':'Lo tienen todos.'}</p><ol>`+q.map(([n,x])=>`<li><b>${esc(n.name)}</b><span>${x.relay===p.from?'directo':'por '+esc(x.relay.name)}</span><span>${x.hops}${x.hops===1?' salto':' saltos'}</span><span>señal ${x.s.toFixed(0).replace('-','−')} dB</span><i><u style="left:${(x.t-p.t0)/mx*94}%"></u></i><span>${((x.t-p.t0)/1000).toFixed(1).replace('.',',')} s</span></li>`).join('')+'</ol>'}
+function side(){$('nm').textContent=sel.name;const v=nodes.filter(n=>n!==sel&&!n.off&&mesh.s(n,sel)>=SNR_MIN).length;$('inf').textContent=({cumbre:'Repetidor solar',ermita:'Repetidor en la ermita',azotea:'Nodo en una azotea',tienda:'Nodo en la tienda',andando:'Nodo en la mochila'})[sel.sitio]+' !'+sel.id+'. Oye a '+v+(v===1?' nodo':' nodos')+(sel.txoff?'. TX apagado':'')+'.'+(vista==='cob'&&!sel.off&&S.cob?' Se le oye en el '+S.cob.pct+' % de la sierra.':'')+(vista==='traf'?' Cuanto mayor la mancha, más aire ha ocupado en el último minuto.':'');$('vista').value=vista;{const m=nodes.filter(n=>!n.off&&!Nodos.encaja(n)).length;$('opt').hidden=!m;$('opt').textContent='Optimizar '+m+(m===1?' nodo':' nodos')}$('con2').textContent=Nodos.consejo(sel);$('role').value=sel.role;$('relay').value=sel.relay;$('send').disabled=!!(sel.off||sel.txoff);$('onoff').textContent=sel.off?'Encender nodo':'Apagar nodo';$('traf').setAttribute('aria-pressed',traf);$('sp').value=spd;$('spo').textContent='×'+String(SPD[spd]).replace('.',',');
+ }
+const enc=new TextEncoder(),bocas=[];
+const send=(n,kind,data)=>{const txt=data?data.line:$('txt').value.trim()||'Hola';const p=mesh.send(n,kind,{...data,txt,bytes:22+enc.encode(txt).length});if(p&&kind==='text'){lastP=p;bocas.push({n,txt,t:performance.now()});if(bocas.length>3)bocas.shift()}return p};
+function bocadillos(t){const g=S.g;while(bocas.length&&t-bocas[0].t>4200)bocas.shift();for(const b of bocas){const a=t-b.t,[x,y]=S.ant(b.n),l=[...b.txt].length>34?[...b.txt].slice(0,33).join('')+'…':b.txt;g.globalAlpha=Math.max(0,Math.min(1,a/150,(4200-a)/500));g.font='600 15px Overpass, sans-serif';g.textAlign='left';const w=g.measureText(l).width+22,X=Math.max(8,Math.min(S.w-w-8,x-24)),Y=Math.max(S.top-34,y-52);g.fillStyle='#fff';g.beginPath();g.roundRect(X,Y,w,32,9);g.moveTo(X+18,Y+31);g.lineTo(Math.max(X+14,Math.min(X+w-14,x)),Y+42);g.lineTo(X+32,Y+31);g.fill();g.fillStyle='#17142e';g.fillText(l,X+11,Y+21.5)}g.globalAlpha=1;g.textAlign='center'}
+$('role').innerHTML=ROLES.map(r=>`<option>${r}</option>`).join('');
+const EJ=['ping','@router status','@a good_practices','!a7c40002 set_relay text','wipe CONFIRM','@a wipe CONFIRM'];$('ej').innerHTML=EJ.map(e=>`<button type="button">${e}</button>`).join('');
+$('ej').onclick=e=>{if(e.target.tagName==='BUTTON'){$('cmd').value='/nava '+e.target.textContent;$('f').requestSubmit()}};
+$('f').onsubmit=e=>{e.preventDefault();let l=$('cmd').value.trim();if(!l)return;if(!l.startsWith('/nava'))l='/nava '+l;const v5=$('ver').value==='5';log(`<em>${esc(sel.name)} (${v5?'V5.3.1':'V6.1'}) &gt; ${esc(l)}</em>`);if(!send(sel,'text',{line:l,v5}))log('El nodo seleccionado no puede emitir.')};
+$('role').onchange=e=>{sel.role=e.target.value;plan='';side()};$('relay').onchange=e=>{sel.relay=e.target.value;plan='';side()};
+$('send').onclick=()=>send(sel,'text');$('vista').onchange=e=>{vista=e.target.value;if(vista==='traf')traf=true;side()};$('opt').onclick=()=>{const c=nodes.map(n=>({...n}));Nodos.planes['Como aconseja meshtastic.es'](c);nodes.forEach((n,i)=>{if(!Nodos.encaja(n)){n.role=c[i].role;n.relay=c[i].relay}});plan='';side()};$('traf').onclick=()=>{traf=!traf;side()};$('onoff').onclick=()=>{sel.off=!sel.off;sel.txoff=false;mesh.clear(sel);side()};$('sp').oninput=e=>{spd=+e.target.value;side()};
+window.Malla={nodos:()=>nodes,S:()=>S,mesh:()=>mesh,side:()=>side(),tema:()=>tema(),vel:v=>{const a=spd;spd=v;side();return a},send:n=>{bocas.length=0;return send(n,'text')},ver:()=>{vista='msg';S.fly(500,330,1);marca(0);side()},
+ cambia:a=>{const id=sel.id;nodes=a;sel=nodes.find(n=>n.id===id)||nodes[0];nueva();side()},mas:n=>{nodes.push(n);mesh.clear(n);mesh.links();sel=n;plan='';side()},plan:k=>{Nodos.planes[k](nodes);plan=k;nueva();side();const h=sel.kind==='mano'&&!sel.off?sel:nodes.find(n=>n.kind==='mano'&&!n.off);if(h)send(h,'text')}};
+$('txt').onkeydown=e=>{if(e.key==='Enter')$('send').click()};
+$('reset').onclick=()=>{Malla.fin?.();nodes=Nodos.lista();sel=nodes[6];plan='Como aconseja meshtastic.es';nueva();side();$('con').textContent=''};
+const TOUR=[['La sierra'],['Un repetidor','Peña Alta',9],['Una azotea','Unai',9],['Alguien andando','Ane',12],['La ermita','Ermita',9]];let lugar=0;
+$('tour').innerHTML=TOUR.map((x,i)=>`<button data-i="${i}" aria-pressed="${!i}">${x[0]}</button>`).join('');
+const marca=i=>{lugar=i;[...$('tour').children].forEach((b,k)=>b.setAttribute('aria-pressed',k===i));$('near').textContent=S.goal&&S.goal.z>2||S.cam.z>2&&!S.goal?'Ver la sierra':'Acercarse'};
+const ir=n=>{S.fly(n.hx??n.x,n.hy??n.y,n.sitio==='andando'?24:17)};
+$('tour').onclick=e=>{const i=+e.target.dataset.i;if(!(i>=0))return;if(!i)S.fly(500,330,1);else{sel=nodes.find(n=>n.name===TOUR[i][1])||sel;ir(sel);side();if(!sel.off)send(sel,'text')}marca(i)};
+$('near').onclick=()=>{if((S.goal||S.cam).z>2)S.fly(500,330,1);else ir(sel);marca(-1)};
+const pts=new Map();let drag=null,pinch=0;const loc=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+cv.onpointerdown=e=>{const p=loc(e);pts.set(e.pointerId,p);cv.setPointerCapture(e.pointerId);if(pts.size===2){const[a,b]=[...pts.values()];pinch=Math.hypot(a[0]-b[0],a[1]-b[1]);drag=null;return}
+ let best=null,bd=1e9;for(const n of nodes){const[x,y]=S.pt(n.x,n.y),k=S.k(n),d=Math.hypot(p[0]-x,(p[1]-(y-32*k))*.7);if(d<Math.max(26,34*k)&&d<bd){best=n;bd=d}}
+ if(best){sel=best;side()}drag={n:best,p,m:false}};
+cv.onpointermove=e=>{const o=pts.get(e.pointerId);if(!o)return;const p=loc(e);pts.set(e.pointerId,p);if(pts.size===2){const[a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);S.goal=null;S.cam.z*=d/pinch;pinch=d;S.clampCam();marca(-1);return}
+ if(!drag)return;if(!drag.m&&Math.hypot(p[0]-drag.p[0],p[1]-drag.p[1])<6)return;drag.m=true;
+ if(drag.n){const[x,y]=S.pick(p[0],p[1]);drag.n.x=drag.n.hx=Math.max(20,Math.min(W-20,x));drag.n.y=drag.n.hy=Math.max(20,Math.min(H-20,y));mesh.links();side()}
+ else{S.goal=null;S.cam.x-=(p[0]-o[0])/S.s;S.cam.y-=(p[1]-o[1])/S.s/.56;S.clampCam()}};
+cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId);drag=null};
+cv.addEventListener('wheel',e=>{if(!(e.ctrlKey||S.cam.z>1.02||e.deltaY<0))return;e.preventDefault();const p=loc(e),g=S.pick(p[0],p[1]),f=Math.exp(-e.deltaY*.0016),c=S.cam,z=Math.max(1,Math.min(30,c.z*f)),u=1-c.z/z;S.goal=null;c.x+=(g[0]-c.x)*u;c.y+=(g[1]-c.y)*u;c.z=z;S.clampCam();marca(-1)},{passive:false});
+const pasea=(t,dt)=>{for(const n of nodes)if(n.sitio==='andando'&&!n.off&&!(drag&&drag.n===n)){n.hx??=n.x;n.hy??=n.y;const a=t/21000+parseInt(n.id.slice(-2),16),ox=n.x;n.x=Math.max(20,Math.min(W-20,n.hx+Math.sin(a)*9));n.y=Math.max(20,Math.min(H-20,n.hy+Math.sin(a*2)*3));n.dir=n.x>=ox?1:-1}};
+const AV=[['Quién es (NodeInfo)',[3,24,72],110],['Dónde está (posición)',[1,12,72],45],['Cómo está (telemetría)',[1,4,6,24,0],50]],PRE={'De fábrica':[3,1,1],'meshtastic.es':[72,72,0],'/nava good_practices':[72,72,24]};let aj=[3,1,1],nn=100;const hh=h=>h?h+' h':'apagada';
+$('pre').innerHTML=Object.keys(PRE).map(k=>`<button>${k}</button>`).join('');$('aj').innerHTML=AV.map(([t,o],i)=>`<label>${t}<select data-i="${i}" id="av${i}">${o.map(h=>`<option value="${h}">${h?'cada ':''}${hh(h)}</option>`).join('')}</select></label>`).join('')+'<label>Nodos en la zona <span id="nno"></span><input type="range" id="nn" min="20" max="400" step="10"></label>';
+const pide=v=>AV.reduce((s,a,i)=>s+(v[i]?Motor.airtime(a[2])/v[i]:0),0)*nn*5/36000,aire=()=>{AV.forEach((_,i)=>$('av'+i).value=aj[i]);$('nn').value=nn;$('nno').textContent=nn;[...$('pre').children].forEach(b=>b.setAttribute('aria-pressed',PRE[b.textContent].join()===aj.join()));const u=pide(aj),f=x=>x<1?x.toFixed(1).replace('.',','):Math.round(x);$('oc').innerHTML=`<div class="oc"><i style="width:${Math.min(100,u)}%"></i></div><p><b>${f(Math.min(100,u))} %</b> del aire se va en avisos automáticos.${u>25?' Con el canal por encima del 25 %, los nodos empiezan a frenarse.':''}</p>`};
+$('pre').onclick=e=>{const v=PRE[e.target.textContent];if(v){aj=[...v];aire()}};$('aj').oninput=e=>{if(e.target.id==='nn')nn=+e.target.value;else aj[e.target.dataset.i]=+e.target.value;aire()};aire();
+let last=0,nx=0,sl=0;function tick(t){const rd=Math.min(150,t-last),dt=rd*SPD[spd];last=t;if(!calm)pasea(t,rd);S.step(rd,calm);$('top').classList.toggle('cerca',S.cam.z>2.4);if(traf&&mesh.t>nx){nx=mesh.t+400+Math.random()*1600;const n=nodes[Math.random()*nodes.length|0];mesh.send(n,Math.random()<.3?'text':'telemetria')}mesh.run(mesh.t+dt);draw(t);Malla.extra?.(t,rd);bocadillos(performance.now());if(t-sl>200){sl=t;stats()}requestAnimationFrame(tick)}
+const tema=()=>{if(S){const c=$('cielo').value;S.noche=c?c==='noche':night();S.nieva=c==='nieve';S.key=''}};$('cielo').onchange=tema;
+const start=d=>{if(d&&d.nodes){nodes=d.nodes.map(n=>({...n}));sel=nodes[d.sel]||nodes[0];traf=d.traf;spd=d.spd;plan=d.plan;vista=d.vista||'msg';if(d.aj){aj=d.aj;nn=d.nn;aire()}}S=new Sierra(cv);S.calm=calm;tema();nueva();side();stats();send(sel,'text');requestAnimationFrame(tick)};
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({nodes:nodes.map(({name,id,x,y,hx,hy,kind,sitio,role,relay,off,txoff,mio,dormido})=>({name,id,x,y,hx,hy,kind,sitio,role,relay,off:off&&!dormido,txoff,mio})),sel:nodes.indexOf(sel),traf,spd,plan,aj,nn,vista}));
+if(hot?.ready)hot.ready(start);else start();
+const ro=new ResizeObserver(()=>{if(S&&(S.w!==cv.clientWidth||S.h!==cv.clientHeight))S.size()});ro.observe(cv);new MutationObserver(tema).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});matchMedia('(prefers-color-scheme: dark)').addEventListener('change',tema);
+}
+</script>
+<script src="roles.js"></script><script src="aventuras.js"></script></body></html>

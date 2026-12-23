@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<title>Invierno en el monte</title>
+<meta name="description" content="Un repetidor solar pasa el invierno: se duerme cuando la batería baja y vuelve cuando sale el sol.">
+<meta property="og:type" content="website"><meta property="og:locale" content="es_ES"><meta property="og:title" content="Invierno en el monte · NavaTastic"><meta property="og:description" content="Un repetidor solar pasa el invierno: se duerme cuando la batería baja y vuelve cuando sale el sol."><meta property="og:url" content="https://ea2oy.github.io/NavaTasticV6/invierno.html"><meta property="og:image" content="https://ea2oy.github.io/NavaTasticV6/portada.jpg"><meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://ea2oy.github.io/NavaTasticV6/invierno.html"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317142e'/%3E%3Cpath d='M3 27 16 11l13 16z' fill='%23b9b0ff'/%3E%3Ccircle cx='16' cy='8' r='3' fill='%23ff7a55'/%3E%3Cpath d='M9 8a7 7 0 0 1 14 0' fill='none' stroke='%23ff7a55' stroke-width='2'/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17142e);--ink:light-dark(#211c44,#f3f0ff);--mut:light-dark(#5d5880,#b5afd6);--line:light-dark(#d9d5e8,#3a3560);--hot:light-dark(#d23f1c,#ff7a55);--field:light-dark(#f1eef8,#221e42);--v:light-dark(#4a3fa8,#b9b0ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,"Segoe UI",sans-serif;overflow-x:clip}
+#scene{position:relative;height:clamp(330px,52vw,520px);overflow:hidden;background:#211c44}
+#scene svg{position:absolute;inset:0;width:100%;height:100%}
+#hud{position:absolute;left:max(5vw,16px);top:clamp(16px,3vw,36px);color:#fff;max-width:min(62%,560px);text-shadow:0 1px 10px #0b0920b0}
+h1{font-size:clamp(28px,4.6vw,50px);line-height:1.05;margin:0 0 10px;font-weight:800}
+#hud p{margin:0;font-size:17px}#volt{font-size:clamp(34px,6vw,60px);font-weight:800;line-height:1.1;display:block;font-variant-numeric:tabular-nums}
+nav{display:flex;flex-wrap:wrap;gap:4px 22px;padding:12px max(5vw,16px)}nav a{color:var(--ink);padding:10px 0;font-weight:600}nav a[aria-current]{text-decoration:none;border-bottom:3px solid var(--hot)}
+.band{padding:22px max(5vw,16px);max-width:1360px;margin:auto}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+button,select{font:600 16px Overpass,"Segoe UI",sans-serif;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);padding:6px 16px;cursor:pointer}
+#play{background:var(--hot);border-color:var(--hot);color:light-dark(#fff,#17142e);min-width:112px}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+input[type=range]{width:100%;accent-color:var(--hot);height:30px;margin:0}#t{flex:1 1 220px;height:44px}
+#days{display:grid;grid-template-columns:repeat(45,minmax(0,1fr));margin-top:14px;touch-action:none;user-select:none;cursor:pointer}
+#days i{height:44px;border-right:1px solid var(--bg);display:block}
+#days i:nth-child(45){border:0}
+#chart{display:block;width:100%;height:230px}
+text{font-family:Overpass,"Segoe UI",sans-serif}
+.hint{color:var(--mut);font-size:15px;margin:8px 0 0}
+#brush button[aria-pressed=true]{outline:3px solid var(--ink)}
+#brush button{border:0;color:#211c44}
+#set{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:20px 32px}
+#set label{display:block;font-weight:600}#set select{width:100%;margin-top:4px}#set output{float:right;font-variant-numeric:tabular-nums}
+#sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:20px;margin:0}
+#sum div{border-top:3px solid var(--ink);padding-top:8px}#sum dt{color:var(--mut);font-size:15px}#sum dd{margin:0;font-size:36px;font-weight:800;line-height:1.1}
+h2{font-size:24px;line-height:1.15;margin:0 0 12px}
+#log{list-style:none;margin:0;padding:0}#log li{padding:9px 0;border-top:1px solid var(--line);display:grid;grid-template-columns:130px 1fr;gap:12px;overflow-wrap:anywhere}#log time{color:var(--mut);font-variant-numeric:tabular-nums}
+.tint{background:var(--field)}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:36px}
+.two p{max-width:68ch;margin:0 0 12px}
+@media(max-width:520px){#hud{max-width:74%}#log li{grid-template-columns:1fr;gap:0}}
+</style></head><body>
+<nav aria-label="Simuladores"><a href="index.html">Malla viva</a><a href="invierno.html" aria-current="page">Invierno en el monte</a><a href="emulador.html">V5.3.1 frente a V6.1</a></nav>
+<section id="scene" aria-label="Repetidor solar en una cumbre">
+<svg viewBox="0 0 1200 520" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop id="s1"/><stop id="s2" offset="1"/></linearGradient>
+<linearGradient id="pan" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4b5fc4"/><stop offset="1" stop-color="#1c2560"/></linearGradient></defs>
+<rect width="1200" height="520" fill="url(#sky)"/>
+<g id="stars" fill="#fff"></g>
+<circle id="sun" r="34" fill="#ffd65c"/><circle id="moon" r="20" fill="#eceaf8"/>
+<path d="M0 360 C120 300 190 250 270 290 C350 220 430 200 520 270 C610 240 700 180 790 250 C900 210 1010 220 1200 300V520H0Z" fill="#8f86bd"/>
+<path d="M0 400 C110 370 220 320 330 360 C460 310 560 320 660 350 C800 300 960 290 1200 350V520H0Z" fill="#665c9c"/>
+<path d="M0 520V450C180 440 380 455 540 425C680 395 760 330 860 312C930 300 990 318 1050 345C1110 372 1160 385 1200 390V520Z" fill="#f6f4fd"/>
+<path d="M860 312C930 300 990 318 1050 345C1110 372 1160 385 1200 390V520H760C850 470 900 400 860 312Z" fill="#cdc6e6"/>
+<g fill="#3a5a49"><path d="M640 432l22-66 22 66zM606 446l16-48 16 48zM690 416l15-44 15 44z"/><path d="M80 456l20-60 20 60zM128 460l15-44 15 44zM1130 398l16-48 16 48z"/></g>
+<path d="M925 318l60 14 70 40-90-20z" fill="#a79dcc"/>
+<path d="M0 360C120 300 190 250 270 290C350 220 430 200 520 270C610 240 700 180 790 250C900 210 1010 220 1200 300V520H0Z" id="osc" fill="#17195a"/>
+<g id="waves" fill="none" stroke="#fff" stroke-width="4"><circle cx="925" cy="104" r="1"/><circle cx="925" cy="104" r="1"/><circle cx="925" cy="104" r="1"/></g>
+<path d="M920 118h10v206h-10z" fill="#8a88a0"/><path d="M927 118h3v206h-3z" fill="#5d5b76"/>
+<path d="M922.500 60h5v60h-5z" fill="#26233f"/>
+<path d="M838 214L914 160L914 240L838 290Z" fill="#26233f"/><path d="M842 215L910 167L910 238L842 283Z" fill="url(#pan)"/>
+<path d="M865 199V268M888 183V253M842 238L910 191M842 261L910 214" stroke="#8fa0e8" stroke-width="1.500"/>
+<path id="snowp" d="M836 214C850 196 900 158 916 156L916 190C896 200 860 226 838 244Z" fill="#fff"/>
+<rect x="936" y="176" width="46" height="66" rx="5" fill="#e9e6f5"/><path d="M968 176h9a5 5 0 0 1 5 5v56a5 5 0 0 1-5 5h-9z" fill="#b9b2d6"/>
+<circle id="led" cx="950" cy="190" r="5"/><rect x="944" y="204" width="20" height="30" rx="2" fill="#26233f"/><rect id="bat" x="946" width="16" fill="#ff7a55"/>
+<rect id="fog" width="1200" height="520" fill="#d6d1e6"/><g id="flakes" fill="#fff"></g>
+</svg>
+<div id="hud"><h1>Invierno en el monte</h1><p id="when"></p><strong id="volt"></strong><p id="state"></p></div>
+</section>
+<main>
+<section class="band">
+<div class="row"><button id="play">Pausa</button><input type="range" id="t" aria-label="Momento del invierno" min="0" value="0"></div>
+<svg id="chart" role="img" aria-label="Tensión de la batería durante 45 días"></svg>
+<div id="days" aria-hidden="true"></div>
+<div class="row" id="brush" role="group" aria-label="Pincel del tiempo" style="margin-top:12px"></div>
+<p class="hint">Elige un cielo y arrastra sobre la tira para pintar los días. O carga un invierno:</p>
+<div class="row" id="pre" style="margin-top:8px"></div>
+</section>
+<section class="band"><dl id="sum"></dl></section>
+<div class="tint"><section class="band" id="set">
+<label>Placa<select id="board"></select></label>
+<label>Batería <output id="cap-o"></output><input type="range" id="cap" min="1000" max="12000" step="500"></label>
+<label>Panel <output id="pan-o"></output><input type="range" id="panw" min="0.5" max="10" step="0.5"></label>
+<label>Consumo despierto <output id="ma-o"></output><input type="range" id="ma" min="5" max="60" step="1"></label>
+</section></div>
+<section class="band two"><div><h2>Lo que va contando el nodo</h2><ul id="log"></ul></div>
+<div><h2>Qué es real y qué es estimado</h2>
+<p>De NavaTastic V6.1: se duerme en el corte de batería y solo despierta cuando la tensión sube hasta el umbral de su placa. Los dos valores y la curva de la LiPo salen del código.</p>
+<p>Estimado: la luz de cada cielo, un rendimiento de carga del 65 %, 1 mA dormido y el consumo despierto que elijas. No cuenta el frío, que quita capacidad. Mide tu nodo antes de fiarte de las cifras.</p>
+<p>El despertar de la V6.1 está pendiente de confirmar en banco.</p></div></section>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),N=45,SD=144,T=N*SD;
+const SKY=[['Sol',1,'#ffd65c'],['Nubes',.4,'#b9b2d6'],['Niebla',.12,'#8f86bd'],['Nieve en el panel',.02,'#ffffff']];
+const B=[['Faketec / Promicro',3500,3710],['Seeed Solar / Xiao',3500,3670],['Heltec T114',3500,4040]];
+const OCV=[3100,3300,3420,3530,3630,3720,3800,3890,3990,4050,4190];
+const rep=(s)=>s.split('').map(Number);
+const PRE={'Temporal largo':'001100120123333333333222110010001100100010010','Anticiclón con niebla':'000001222222222222222221000000012222222210000','Invierno suave':'001000110020010001100300110001000120010011000'};
+let S={w:rep(PRE['Temporal largo']),b:0,cap:3000,pan:2,ma:20,i:0,brush:3};
+try{const o=JSON.parse(localStorage.getItem('invierno'));if(o&&o.w.length===N)S={...S,...o}}catch{}
+let run=!matchMedia('(prefers-reduced-motion: reduce)').matches,D;
+const ocv=q=>{const x=Math.min(9.999,Math.max(0,q*10)),k=x|0;return OCV[k]+(OCV[k+1]-OCV[k])*(x-k)};
+const light=h=>h>8.6&&h<17.6?Math.sin(Math.PI*(h-8.6)/9):0;
+function sim(){const [,cut,wake]=B[S.b];let q=.85,on=true,V=[],A=[],ev=[],up=0,from=0,long=0,min=9999;
+ for(let i=0;i<T;i++){const d=i/SD|0,h=i%SD/6,s=light(h)*SKY[S.w[d]][1]*.55,ic=S.pan*1000*s*.65/3.9;
+  q=Math.min(1,Math.max(0,q+(ic-(on?S.ma:1))/6/S.cap));const v=q>=1?4190:Math.min(4200,ocv(q)+(q<.97?ic*.06:0));
+  if(on&&v<cut){on=false;from=i;ev.push([i,0,v])}else if(!on&&v>=wake){on=true;long=Math.max(long,i-from);ev.push([i,1,v])}
+  if(on)up++;min=Math.min(min,v);V.push(v);A.push(on)}
+ if(!on)long=Math.max(long,T-from);D={V,A,ev,up,long,min,cut,wake,on}}
+const date=i=>{const d=new Date(2026,11,1+(i/SD|0));return d.toLocaleDateString('es-ES',{day:'numeric',month:'long'})};
+const hh=i=>String(i%SD/6|0).padStart(2,'0')+':'+String(i%6*10).padStart(2,'0');
+const vf=v=>(v/1000).toFixed(2).replace('.',',')+' V';
+const mix=(a,b,t)=>'rgb('+[1,3,5].map(k=>{const x=parseInt(a.substr(k,2),16),y=parseInt(b.substr(k,2),16);return Math.round(x+(y-x)*t)})+')';
+function scene(){const i=S.i,h=i%SD/6,w=S.w[i/SD|0],l=Math.min(1,light(h)*2.2),g=[0,.45,.7,.75][w],on=D.A[i],v=D.V[i];
+ const top=mix('#15112f','#4f7fd6',l),lo=mix('#4a3a78',l<1?'#ffb98a':'#cfe0fb',l);
+ $('s1').setAttribute('stop-color',top);$('s2').setAttribute('stop-color',lo);
+ $('stars').style.opacity=(1-l)*(1-g);
+ const a=(h-8.6)/9;$('sun').setAttribute('cx',480+a*620);$('sun').setAttribute('cy',330-Math.sin(Math.PI*a)*250);$('sun').style.opacity=a>0&&a<1?1-g*.8:0;
+ const n=((h+24-17.6)%24)/15;$('moon').setAttribute('cx',480+n*620);$('moon').setAttribute('cy',300-Math.sin(Math.PI*n)*220);$('moon').style.opacity=n<1?1-g:0;
+ $('fog').style.opacity=[0,.12,.5,.25][w]*(.35+.65*l);$('snowp').style.opacity=w===3?1:0;$('flakes').style.opacity=w===3?1:0;
+ $('osc').style.opacity=.58*(1-l);
+ $('led').setAttribute('fill',on?'#ff5a30':'#6b6785');
+ const p=Math.max(0,Math.min(1,(v-3100)/1090));$('bat').setAttribute('height',26*p);$('bat').setAttribute('y',232-26*p);
+ $('waves').style.opacity=on?1:0;
+ $('when').textContent=date(i)+', '+hh(i)+' · '+SKY[w][0].toLowerCase();$('volt').textContent=vf(v);
+ $('state').textContent=on?'Despierto y repitiendo':'Dormido. Despertará a '+vf(D.wake);
+ $('t').value=i;const c=$('cur');if(c){const x=i/T*W;c.setAttribute('x1',x);c.setAttribute('x2',x)}}
+let W=0;
+function chart(){const e=$('chart');W=e.clientWidth||600;const H=230,y=v=>206-(v-3200)/1050*190;let p='',z='';
+ for(let i=0;i<T;i+=6)p+=(i?'L':'M')+(i/T*W).toFixed(1)+' '+y(D.V[i]).toFixed(1);
+ let s=null;for(let i=0;i<=T;i++){const off=i<T&&!D.A[i];if(off&&s===null)s=i;if(!off&&s!==null){z+=`<rect x="${s/T*W}" y="8" width="${(i-s)/T*W}" height="200" fill="var(--field)"/>`+((i-s)/T*W>76?`<text x="${(s+i)/2/T*W}" y="26" text-anchor="middle" font-size="14" fill="var(--mut)">dormido</text>`:'');s=null}}
+ const ln=(v,t,o)=>`<line x1="0" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--hot)" stroke-dasharray="5 5"/><text x="${W}" y="${y(v)+o}" text-anchor="end" font-size="14" fill="var(--hot)" stroke="var(--bg)" stroke-width="4" paint-order="stroke">${t} ${vf(v)}</text>`;
+ e.setAttribute('viewBox',`0 0 ${W} ${H}`);
+ e.innerHTML=z+ln(D.wake,'despierta',-6)+ln(D.cut,'se duerme',17)+`<path d="${p}" fill="none" stroke="var(--v)" stroke-width="2.500"/><line id="cur" y1="8" y2="208" stroke="var(--ink)" stroke-width="2"/>`+['1 dic','15 dic','1 ene'].map((t,k)=>`<text x="${[0,14,31][k]/N*W}" y="226" font-size="14" fill="var(--mut)">${t}</text>`).join('')}
+function all(){sim();chart();$('t').max=T-1;
+ $('days').innerHTML=S.w.map(w=>`<i style="background:${SKY[w][2]};box-shadow:inset 0 0 0 1px var(--line)"></i>`).join('');
+ $('brush').innerHTML=SKY.map((s,k)=>`<button data-k="${k}" aria-pressed="${k===S.brush}" style="background:${s[2]};box-shadow:inset 0 0 0 1px var(--line)">${s[0]}</button>`).join('');
+ $('board').value=S.b;$('cap').value=S.cap;$('panw').value=S.pan;$('ma').value=S.ma;
+ $('cap-o').textContent=S.cap+' mAh';$('pan-o').textContent=String(S.pan).replace('.',',')+' W';$('ma-o').textContent=S.ma+' mA';
+ const sl=D.ev.filter(e=>!e[1]).length;
+ $('sum').innerHTML=[['Tiempo repitiendo',Math.round(D.up/T*100)+' %'],['Veces que se durmió',sl],['Sueño más largo',(D.long/SD).toFixed(1).replace('.',',')+' días'],['Tensión mínima',vf(D.min)]].map(([a,b])=>`<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
+ $('log').innerHTML=(D.ev.length?D.ev:[[0,2]]).slice(0,12).map(([i,k,v])=>`<li><time>${k===2?'Todo el invierno':date(i)+', '+hh(i)}</time><span>${k===2?'Ni un aviso: no ha llegado a dormirse.':k?'Despierta a '+vf(v)+' y vuelve a repetir.':'[Sueno] Batería a '+vf(v)+'. Sueño profundo, despertará ≥ '+D.wake+' mV.'}</span></li>`).join('')+(D.on?'':'<li><time>14 de enero</time><span>Sigue dormido, esperando sol.</span></li>');
+ scene();save()}
+const save=()=>{try{localStorage.setItem('invierno',JSON.stringify(S))}catch{}};
+$('stars').innerHTML=Array.from({length:90},(_,k)=>[k*173%1200,k*89%290,k%3?1.2:2]).filter(([x,y])=>x>560||y<20).map(([x,y,r])=>`<circle cx="${x}" cy="${y}" r="${r}"/>`).join('');
+$('flakes').innerHTML=Array.from({length:80},(_,k)=>`<circle cx="${k*211%1200}" cy="${k*97%520}" r="${2+k%3}"/>`).join('');
+$('board').innerHTML=B.map((b,k)=>`<option value="${k}">${b[0]}</option>`).join('');
+$('pre').innerHTML=Object.keys(PRE).map(k=>`<button>${k}</button>`).join('');
+$('pre').onclick=e=>{const p=PRE[e.target.textContent];if(p){S.w=rep(p);S.i=0;all()}};
+$('brush').onclick=e=>{if(e.target.dataset.k){S.brush=+e.target.dataset.k;all()}};
+let down=false;const paint=e=>{const r=$('days').getBoundingClientRect(),d=Math.floor((e.clientX-r.left)/r.width*N);if(d>=0&&d<N&&S.w[d]!==S.brush){S.w[d]=S.brush;all()}};
+$('days').onpointerdown=e=>{down=true;$('days').setPointerCapture(e.pointerId);paint(e)};$('days').onpointermove=e=>down&&paint(e);$('days').onpointerup=$('days').onpointercancel=()=>down=false;
+for(const [id,k] of [['board','b'],['cap','cap'],['panw','pan'],['ma','ma']])$(id).oninput=e=>{S[k]=+e.target.value;all()};
+const lab=()=>$('play').textContent=run?'Pausa':'Reproducir';
+$('play').onclick=()=>{if(!run&&S.i>=T-1)S.i=0;run=!run;lab()};
+$('t').oninput=e=>{S.i=+e.target.value;run=false;lab();scene()};
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;let last=0,acc=0;
+function tick(t){const dt=Math.min(100,t-last);last=t;
+ if(run){acc+=dt*.036;const n=acc|0;if(n){acc-=n;S.i=Math.min(T-1,S.i+n);if(S.i>=T-1){run=false;lab();save()}scene()}}
+ if(!calm){const ph=t/2600;[...$('waves').children].forEach((c,k)=>{const f=(ph+k/3)%1;c.setAttribute('r',10+f*110);c.style.opacity=(1-f)*.8});$('flakes').setAttribute('transform',`translate(0 ${t/25%26-26})`)}
+ requestAnimationFrame(tick)}
+const boot=d=>{if(d&&d.w)S=d;all();lab()};
+const hot=window.claude?.hot;hot?.snapshot?.(()=>S);hot?.ready?hot.ready(boot):boot();
+const ro=new ResizeObserver(()=>{if(D&&$('chart').clientWidth!==W){chart();scene()}});ro.observe($('chart'));
+requestAnimationFrame(tick);
+}
+</script></body></html>
