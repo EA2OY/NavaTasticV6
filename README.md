@@ -57,8 +57,8 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 | | Base | Para qué | Dónde |
 | :--- | :--- | :--- | :--- |
 | ✅ **V5.3.1** | Meshtastic 2.7.26 | **Repetidores de verdad.** Duerme y despierta bien | [Release](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (sale elegida) |
-| 🧪 **V6.1 beta** | Meshtastic 2.8.3 | Pruebas en casa y en banco. Solo placas nRF52840 de momento | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1) |
-| ⛔ **V6** | Meshtastic 2.8.0 | Sustituida por la V6.1. No la pongas en un nodo sin cable | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6) |
+| 🧪 **V6.1 beta** | Meshtastic 2.8.3 | Pruebas en casa y en banco. Solo placas nRF52840 de momento | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
+| ⛔ **V6** | Meshtastic 2.8.0 | Sustituida por la V6.1. Ya no está en el flasher | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6) |
 
 **Novedades de la V6.1**
 
@@ -116,7 +116,7 @@ Cada placa va en dos versiones: **`R2IG`** es un repetidor fijo y **`R1IG`** un 
 ## 🚀 Instalar
 
 1. **Elige el archivo** de tu placa y rama. `.uf2` es para cable USB; `.zip`, para actualizar por Bluetooth.
-2. **Grábalo.** Lo más fácil es el **[flasher web](https://ea2oy.github.io/NavaTastic-Flasher/)**. A mano: pulsa RESET dos veces seguidas y arrastra el `.uf2` a la unidad USB que aparece.
+2. **Grábalo.** Lo más fácil es el **[flasher web](https://ea2oy.github.io/NavaTastic-Flasher/)**: sale la V5.3.1, y la V6.1 beta se elige en la lista. A mano: pulsa RESET dos veces seguidas y arrastra el `.uf2` a la unidad USB que aparece.
 3. **Espera un minuto.** Se configura solo, sin reset de fábrica. El PIN de Bluetooth es `654321`.
 4. **Añade el canal `Navadmin`** en tu móvil, con la clave `AQ==`, y manda `/nava ping`.
 5. **Pon tu clave de administración.** Mientras la tuya esté puesta, la de rescate del proyecto no manda. Compruébalo con `/nava admin_ls`.
@@ -261,7 +261,7 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 **Install**
 
 1. Pick the file for your board. `R2IG` is a fixed repeater; `R1IG` is a client you can turn into one.
-2. Flash it with the **[web flasher](https://ea2oy.github.io/NavaTastic-Flasher/)** (V5.3.1 is preselected), or double-tap RESET and drag the `.uf2` onto the USB drive. V6.1 beta files are in [its release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1). The `.zip` is for Bluetooth OTA.
+2. Flash it with the **[web flasher](https://ea2oy.github.io/NavaTastic-Flasher/)** (V5.3.1 is preselected; pick V6.1 beta from the list to test it), or double-tap RESET and drag the `.uf2` onto the USB drive. V6.1 beta files are in [its release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1). The `.zip` is for Bluetooth OTA.
 3. Wait a minute. It sets itself up, no factory reset needed. The Bluetooth PIN is `654321`.
 4. Add a channel called `Navadmin` with key `AQ==` and send `/nava ping`.
 5. Set your own admin key. While yours is in place, the project's rescue key has no power. Check with `/nava admin_ls`.
