@@ -107,15 +107,18 @@ Salen por el canal `Navadmin` o por tu canal privado:
 | Seeed Xiao nRF52840 + E22P | ✅ | 🧪 |
 | Seed Solar Node P1 | ✅ | 🧪 |
 | Heltec T114 | ✅ | 🧪 sin `/nava help` |
-| Heltec V3 y V4 (ESP32-S3) | ✅ | código listo, sin binario todavía |
+| Heltec V3 y V4 (ESP32-S3) | ✅ | 🧪 sin despertar por batería |
 
-🧪 = se compila, pendiente de banco. Los binarios van entrando en el [release de la V6.1](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1) según terminan de revisarse.
+🧪 = se compila, pendiente de banco. Están en el [release de la V6.1](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1).
+
+> [!IMPORTANT]
+> **Las Heltec V3 y V4 no llevan la resiliencia solar.** Tienen los comandos `/nava`, pero su chip no puede vigilar la batería mientras duerme. Por debajo de unos 3,4 V se duermen y **no vuelven solas al recargarse**: hay que pulsar el botón. Tampoco tienen `storm`. Van bien en casa o con alimentación fija; para el monte, usa una placa nRF52840.
 
 Cada placa va en dos versiones: **`R2IG`** es un repetidor fijo y **`R1IG`** un cliente que puedes convertir en repetidor. Los montajes caseros necesitan un divisor de batería de **1 MΩ + 1 MΩ**.
 
 ## 🚀 Instalar
 
-1. **Elige el archivo** de tu placa y rama. `.uf2` es para cable USB; `.zip`, para actualizar por Bluetooth.
+1. **Elige el archivo** de tu placa y rama. `.uf2` es para cable USB; `.zip`, para actualizar por Bluetooth. En Heltec V3 y V4 es `.FACTORY.bin`, desde el flasher web.
 2. **Grábalo.** Lo más fácil es el **[flasher web](https://ea2oy.github.io/NavaTastic-Flasher/)**: sale la V5.3.1, y la V6.1 beta se elige en la lista. A mano: pulsa RESET dos veces seguidas y arrastra el `.uf2` a la unidad USB que aparece.
 3. **Espera un minuto.** Se configura solo, sin reset de fábrica. El PIN de Bluetooth es `654321`.
 4. **Añade el canal `Navadmin`** en tu móvil, con la clave `AQ==`, y manda `/nava ping`.
@@ -270,7 +273,7 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 
 A node that already ran NavaTastic keeps everything. One coming from official Meshtastic keeps its identity, admin keys and name; its channels and modulation are replaced.
 
-**Boards:** Faketec, Promicro + E22P, Xiao Kit i2c, Xiao + E22P, Seed Solar Node P1 and Heltec T114. Heltec V3/V4 code is included, with no V6.1 binary yet. DIY builds need a 1 MΩ + 1 MΩ battery divider.
+**Boards:** Faketec, Promicro + E22P, Xiao Kit i2c, Xiao + E22P, Seed Solar Node P1, Heltec T114 and Heltec V3/V4. The Heltec V3/V4 (ESP32-S3) have the `/nava` commands but **no solar resilience**: below about 3.4 V they sleep and do not come back by themselves when recharged. DIY builds need a 1 MΩ + 1 MΩ battery divider.
 
 **Manuals** (with an English section): [`/nava` commands](docs/pdf/Manual_NavaTastic.pdf) · [use and installation](docs/pdf/Manual_uso_NavaTastic.pdf)
 

@@ -4,7 +4,8 @@
 import json
 import re
 import sys
-from os.path import isfile
+from os import remove
+from os.path import getmtime, isfile, join
 
 Import("env")
 
