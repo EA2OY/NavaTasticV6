@@ -1,9 +1,9 @@
+#include "UptimeClock.h"
 #include "configuration.h"
 
 #ifdef T5_S3_EPAPER_PRO
 
 #include "Observer.h"
-#include "TouchDrvGT911.hpp"
 #include "Wire.h"
 #include "buzz.h"
 #include "concurrency/OSThread.h"
@@ -12,6 +12,7 @@
 #include "main.h"
 #include "mesh/Throttle.h"
 #include "sleep.h"
+#include "touch/TouchDrvGT911.hpp"
 #include <cstring>
 
 #ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
@@ -423,12 +424,15 @@ void t5BacklightHandleUserInput()
 
 void t5TouchSetForcedByTimeout(bool forced)
 {
+#ifdef MESHTASTIC_INCLUDE_INKHUD
+    NicheGraphics::InkHUD::InkHUD::getInstance()->setTouchTimedOut(forced);
+#endif
     if (touchForcedByTimeout == forced) {
         return;
     }
 
     touchForcedByTimeout = forced;
-    touchStateEpoch++;
+    touchStateEpoch = touchStateEpoch + 1;
     touchIndicatorRefreshPending = true;
 
     if (forced) {
@@ -476,7 +480,7 @@ void setTouchInputEnabled(bool enabled, bool showIndicator)
 
     LOG_DEBUG("touchscreen1: setTouchInputEnabled %d -> %d (showIndicator=%d)", touchInputEnabled, enabled, showIndicator);
     touchInputEnabled = enabled;
-    touchStateEpoch++;
+    touchStateEpoch = touchStateEpoch + 1;
 
     if (enabled) {
         touchNeedsWake = touchControllerReady;
@@ -554,8 +558,8 @@ struct TouchLightSleepEndObserver {
             touchNeedsWake = false;
         }
 
-        touchStateEpoch++;
-        touchResumeAtMs = millis();
+        touchStateEpoch = touchStateEpoch + 1;
+        touchResumeAtMs = Time::skipZero(Time::getMillis());
         touchIndicatorRefreshPending = !isTouchInputEnabled();
 #ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
         // Clear sleep-time touch overlay after wake.
@@ -602,7 +606,7 @@ bool readTouch(int16_t *x, int16_t *y)
         LOG_DEBUG("touchscreen1: wakeup() on deferred resume");
         touch.wakeup();
         touchNeedsWake = false;
-        suppressFromMs = millis();
+        suppressFromMs = Time::skipZero(Time::getMillis());
         return false;
     }
 
@@ -613,9 +617,11 @@ bool readTouch(int16_t *x, int16_t *y)
 #endif
 
     if (!digitalRead(GT911_PIN_INT)) {
-        int16_t raw_x;
-        int16_t raw_y;
-        if (touch.getPoint(&raw_x, &raw_y)) {
+        // 0.4.x deprecates getPoint() in favour of getTouchPoints(); only the first touch is used here.
+        const TouchPoints &points = touch.getTouchPoints();
+        if (points.getPointCount()) {
+            const int16_t raw_x = static_cast<int16_t>(points.getPoint(0).x);
+            const int16_t raw_y = static_cast<int16_t>(points.getPoint(0).y);
 #ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
             // Transform raw GT911 axes to visual-frame coordinates for the current display rotation.
             // rotation=3 is the physical identity (device's default orientation).
@@ -642,7 +648,7 @@ bool readTouch(int16_t *x, int16_t *y)
             *x = raw_x;
             *y = raw_y;
 #endif
-            LOG_DEBUG("touched(%d/%d)", *x, *y);
+            LOG_INPUT("touched(%d/%d)", *x, *y);
             return true;
         }
     }
@@ -689,7 +695,7 @@ void lateInitVariant()
         touchInputEnabled = true;
         touchForcedByTimeout = false;
         touchLightSleepActive = false;
-        touchStateEpoch++;
+        touchStateEpoch = touchStateEpoch + 1;
         touchDeepSleepObserver.observer.observe(&notifyDeepSleep);
 #ifdef ARCH_ESP32
         touchLightSleepObserver.observer.observe(&notifyLightSleep);

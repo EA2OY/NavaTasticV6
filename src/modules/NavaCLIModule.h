@@ -15,7 +15,7 @@
 // Bump manual en CADA release (visible en el commit). Se muestra en /nava status
 // y en el aviso [Boot]; permite saber por radio que version lleva un nodo.
 #ifndef NAVATASTIC_BUILD
-#define NAVATASTIC_BUILD "NavaTastic V6" // bump manual por release: V3 (4.3.2) -> V4 (4.3.3) -> V5 (4.3.4+, publicacion 29/08) -> V5.1 (09/09) -> NavaTastic V6 (23/09, base Meshtastic 2.8.0)
+#define NAVATASTIC_BUILD "NavaTastic V6.1" // V6.1 = 2.8.3 (23/12/2026) | bump manual por release: V3 (4.3.2) -> V4 (4.3.3) -> V5 (4.3.4+, publicacion 29/08) -> V5.1 (09/09) -> NavaTastic V6 (23/09, base Meshtastic 2.8.0)
 #endif
 
 // NAVARICO V5 (NAV8): formato atómico con validación CRC32 y protección spiLock.
@@ -217,6 +217,13 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
     static bool navaGetVivoPending();
     static void navaSetReservaPending();
     static bool navaGetReservaPending();
+    // V5.3 (D-11, 30/09/2026): COMPROBACION UNICA de autoridad de administrador sobre un nodo
+    // REMOTO: exige las DOS cosas - la marca del nodo Y que su clave siga estando en
+    // config.security.admin_key[]. Es lo que pide la decision D-11 ("la marca de admin NO autoriza
+    // por si sola"). La usa NodeInfoModule para decidir el bypass del throttle de la baliza; /nava
+    // sigue llamando a navaKeyIsAdminInConfig() directamente porque alli ya sabe que el nodo existe
+    // y quiere distinguir los dos motivos de rechazo en el mensaje de error.
+    static bool navaIsAdminAuthorized(const uint8_t *pubKey, bool nodeMarkedAdmin);
 
     // NAVARICO F21/F22/V5: chequeos estáticos para enrutamiento y diagnóstico en RAM
     static bool navaIsMuteActive();
@@ -301,10 +308,7 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
     uint8_t traceRequesterHops = 0;
     uint32_t traceReplyDeadlineMs = 0;
     
-    // Variables de caché en RAM para lectura inmediata de sensores I2C
-    float latestTemp = 0.0f;
-    float latestHum = 0.0f;
-    bool hasTelemetryCache = false;
+    bool dbClearPending = false; // db_clear: se ejecuta cuando la respuesta ya ha salido
     
     // Ring buffer circular de 5 paquetes recibidos
     RxLogEntry rxLog[5];
@@ -316,7 +320,6 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
     float statsMaxTemp = -999.0f;
     uint16_t statsMinBattMv = 65535;
     uint32_t statsRxPackets = 0;
-    uint32_t statsTxPackets = 0;
     uint32_t statsRoutedPackets = 0;
 
     // NAVARICO F21: Buffer forense circular de eventos 100% en RAM (16 entradas)
@@ -376,7 +379,7 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
     bool panicRadioRestartPending = false;
     uint32_t panicRadioRestartAt = 0;
     // NAVARICO 29/08 (fix F5): recetario canónico LoRa para preset destino (panic/set_preset)
-    void canonicalizeLoraForPreset(meshtastic_Config_LoRaConfig_ModemPreset preset);
+    void canonicalizeLoraForPreset(meshtastic_Config_LoRaConfig_ModemPreset preset, bool resetChannel0);
     // NAVARICO 29/08 (fix I16bis): dormir la radio por la vía estándar antes de reinicios
     void navaPrepareRadioForReboot();
 
@@ -406,7 +409,10 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
 
     // NAVARICO F22: helpers de la lista negra global persistente (ign)
     bool addIgnoredNode(uint32_t nodeNum);
-    bool removeIgnoredNode(uint32_t nodeNum);
+  public:
+    bool removeIgnoredNode(uint32_t nodeNum); // tambien desde AdminModule (App)
+
+  private:
     void clearIgnoredNodes();
 
     // Rate-limit de respuesta a no-admins
@@ -419,6 +425,15 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
     void executeCommand(NodeNum fromNode, std::string cmd, uint8_t replyChannel, NodeNum replyDest, float rxSnr, uint8_t hops);
     std::string getRoleName(meshtastic_Config_DeviceConfig_Role role);
     std::string helpForCommand(const std::string &topic);
+    // Repeticion y buenas practicas (NavaCLIRelay.cpp)
+    static bool isRelayCommand(const std::string &cmd);
+    std::string relayHelp(const std::string &topic); // "" si no es de este grupo
+    void handleRelayCommand(const std::string &cmd, uint8_t replyChannel, NodeNum replyDest, uint8_t hops);
+    void applyGoodPractices(uint8_t replyChannel, NodeNum replyDest, uint8_t hops);
+    void relayTick();
+    NodeNum relayScanDest = 0;
+    uint8_t relayScanChannel = 0;
+    uint8_t relayScanHops = 0;
     std::string usageAndState(const std::string &topic);
     std::string base64Encode(const uint8_t *data, size_t len);
     static bool base64Decode(const std::string &in, uint8_t *out, size_t &outLen, size_t maxLen);

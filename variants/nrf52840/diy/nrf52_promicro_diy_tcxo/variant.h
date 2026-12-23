@@ -36,7 +36,7 @@ NRF52 PRO MICRO PIN ASSIGNMENT
 | P1.00 | BUTTON_PIN  |     | P1.13    | CS           | CS    |
 | P0.11 | SCL         |     | P1.11    | SCK          | SCK   |
 | P1.04 | SDA         |     | P0.10    | DIO1/IRQ     | DIO1  |
-| P1.06 | Free pin    |     | P0.09    | RESET        | RST   |
+| P1.06 | TXEN (opt)  |     | P0.09    | RESET        | RST   |
 |       |             |     |          |              |       |
 |       | Mid board   |     |          | Internal     |       |
 | P1.01 | Free pin    |     | 0.15     | LED          |       |
@@ -132,7 +132,6 @@ https://github.com/brad112358/easy_E22
 
 // LED
 #define PIN_LED1 (0 + 15) // P0.15
-// Actually red
 #define LED_BLUE PIN_LED1
 #define LED_STATE_ON 1 // State when LED is lit
 
@@ -207,8 +206,20 @@ https://github.com/brad112358/easy_E22
 #define RF95_RXEN (0 + 17)    // P0.17
 #define RF95_TXEN RADIOLIB_NC // Assuming that DIO2 is connected to TXEN pin. If not, TXEN must be connected.
 
+// P1.06 is the only free pin left for a TXEN line, but it is also the e-ink panel's BUSY line.
+// EasyProMicro, where it is SCL, takes the #else branch below and has its own TXEN on P1.00.
+#if !defined(MESHTASTIC_INCLUDE_NICHE_GRAPHICS) && !defined(USE_EINK) &&                                                         \
+    !(defined(MESHTASTIC_USE_EINK_UI) && MESHTASTIC_USE_EINK_UI)
+
+#define PROMICRO_P106_FREE_FOR_TXEN
+#endif
+
+#if defined(PROMICRO_SX126X_TXEN) && defined(PROMICRO_SX1280)
+#error "PROMICRO_SX126X_TXEN and PROMICRO_SX1280 both claim P1.06 as TXEN - pick one"
+#endif
+
 // SX126X CONFIG
-#define SX126X_CS (32 + 13)      // P1.13 FIXME - we really should define LORA_CS instead
+#define SX126X_CS LORA_CS
 #define SX126X_DIO1 (0 + 10)     // P0.10 IRQ
 #define SX126X_DIO2_AS_RF_SWITCH // Note for E22 modules: DIO2 is not attached internally to TXEN for automatic TX/RX switching,
                                  // so it needs connecting externally if it is used in this way
@@ -221,7 +232,12 @@ https://github.com/brad112358/easy_E22
 #else
 #define SX126X_RXEN (0 + 17) // P0.17 RXEN (HT-RA62 / Faketec)
 #endif
-#define SX126X_TXEN RADIOLIB_NC  // Assuming that DIO2 is connected to TXEN pin. If not, TXEN must be connected.
+// Opt in with -D PROMICRO_SX126X_TXEN when P1.06 is wired to an external PA's TXEN.
+#if defined(PROMICRO_SX126X_TXEN) && defined(PROMICRO_P106_FREE_FOR_TXEN)
+#define SX126X_TXEN (32 + 6) // P1.06
+#else
+#define SX126X_TXEN RADIOLIB_NC // Assuming that DIO2 is connected to TXEN pin. If not, TXEN must be connected.
+#endif
 
 // LR1121
 #ifdef USE_LR1121
@@ -245,6 +261,21 @@ https://github.com/brad112358/easy_E22
 #define LR2021_DIO3_TCXO_VOLTAGE 1.8
 #define LR2021_DIO_AS_RF_SWITCH
 #define LR2021_IRQ_DIO_NUM 9 // DIO9 → P0.10
+// LF PA table from the LR20xx datasheet: see pa_table.h
+#define LR2021_CUSTOM_PA_TABLE
+#endif
+
+// SX128X CONFIG - 2.4 GHz only, so off by default: it is a different module on the same footprint,
+// and an E28 needs P1.06 for TXEN. Opt in with -D PROMICRO_SX1280 (env nrf52_promicro_diy-sx1280).
+#if defined(PROMICRO_SX1280) && defined(PROMICRO_P106_FREE_FOR_TXEN)
+#define USE_SX1280
+#define SX128X_CS LORA_CS    // P1.13
+#define SX128X_DIO1 (0 + 10) // P0.10 IRQ
+#define SX128X_BUSY (0 + 29) // P0.29
+#define SX128X_RESET (0 + 9) // P0.09
+#define SX128X_RXEN (0 + 17) // P0.17
+#define SX128X_TXEN (32 + 6) // P1.06
+// #define SX128X_MAX_POWER 3 // set this if the module has an external PA, e.g. E28-2G4M20S
 #endif
 
 // NAVARICO-V6: guarda de seguridad. Sin ninguna familia declarada el firmware compila pero no tiene

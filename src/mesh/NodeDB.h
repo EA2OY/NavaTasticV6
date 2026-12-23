@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <algorithm>
 #include <assert.h>
+#include <cstring>
 #include <map>
 #include <pb_encode.h>
 #include <string>
@@ -80,6 +81,11 @@ static const uint8_t LOW_ENTROPY_HASHES[][32] = {
     {0xcc, 0x11, 0xfb, 0x1a, 0xab, 0xa1, 0x31, 0x87, 0x6a, 0xc6, 0xde, 0x88, 0x87, 0xa9, 0xb9, 0x59,
      0x37, 0x82, 0x8d, 0xb2, 0xcc, 0xd8, 0x97, 0x40, 0x9a, 0x5c, 0x8f, 0x40, 0x55, 0xcb, 0x4c, 0x3e}};
 static const char LOW_ENTROPY_WARNING[] = "Compromised keys were detected and regenerated.";
+// Shown when a user tries to restore/set a known pre-2.8 low-entropy key: explains why the saved
+// key did not persist and that the node's identity (NodeNum == crc32(public_key)) changed with it.
+static const char LOW_ENTROPY_RESTORE_WARNING[] =
+    "That key is a known pre-2.8 low-entropy key and can't be restored. A new secure key was "
+    "generated; your node number has changed.";
 #endif
 static const char LICENSED_IDENTITY_MIGRATION_WARNING[] =
     "Licensed signing generated a new identity key; this node identity changed.";
@@ -93,6 +99,17 @@ DeviceState versions used to be defined in the .proto file but really only this 
 #define SEGMENT_DEVICESTATE 4
 #define SEGMENT_CHANNELS 8
 #define SEGMENT_NODEDATABASE 16
+
+// Separacion minima entre guardados AUTOMATICOS de la base de nodos. En RAM-only, 6 horas: como mucho 4 al dia
+// aunque un vecino cambie sin parar. Los cambios pedidos por el operador (/nava, app) se guardan al momento.
+#if defined(USERPREFS_NODEDB_RAM_ONLY) && USERPREFS_NODEDB_RAM_ONLY
+#define NODEDB_AUTOSAVE_INTERVAL_MS (6UL * 60 * 60 * 1000)
+// El PRIMER guardado tras arrancar no espera 6 h: un nodo que duerme cada noche no guardaria nunca.
+#define NODEDB_FIRST_AUTOSAVE_MS (10UL * 60 * 1000)
+#else
+#define NODEDB_AUTOSAVE_INTERVAL_MS ONE_MINUTE_MS
+#define NODEDB_FIRST_AUTOSAVE_MS ONE_MINUTE_MS
+#endif
 
 #define DEVICESTATE_CUR_VER 25
 // Lowest on-disk version we still know how to load. v24 saves are migrated
@@ -172,6 +189,9 @@ inline bool isRadioProfileFile(const char *filename)
     return strcmp(filename, configFileName) == 0 || strcmp(filename, channelFileName) == 0 ||
            strcmp(filename, backupFileName) == 0;
 }
+
+/// How many seconds since we last heard from a node before it is considered offline (2 hrs)
+#define NUM_ONLINE_SECS (60 * 60 * 2)
 
 /// "No trustworthy arrival time", as distinct from "zero seconds ago". Deliberately huge so the
 /// display formatters fall into their existing unknown-age branches ("unknown age" / "?").
@@ -268,6 +288,38 @@ struct NodeHeardAt {
     uint32_t heardAtUptimeSecs = 0; ///< Time::getUptimeSecs() when last heard
 };
 
+/// What decides which LoRa slot this radio listens on. Only ever consumed as a fingerprint(), which
+/// is what each node stores and what the committed slot is compared against.
+struct LoraSlotSnapshot {
+    meshtastic_Config_LoRaConfig_RegionCode region = meshtastic_Config_LoRaConfig_RegionCode_UNSET;
+    bool use_preset = false;
+    /// Only the modem fields actually in force are populated - see loraSlotSnapshotFrom().
+    meshtastic_Config_LoRaConfig_ModemPreset modem_preset = meshtastic_Config_LoRaConfig_ModemPreset_LONG_FAST;
+    uint16_t bandwidth = 0;
+    uint32_t spread_factor = 0;
+    uint8_t coding_rate = 0;
+    float override_frequency = 0;
+    uint16_t channel_num = 0;
+    /// Channels::getName(); 16 covers name[12] and the preset name it substitutes for an empty one.
+    char primary_channel_name[16] = {0};
+
+    /// Fold into the NODEINFO_BITFIELD_HEARD_SLOT_BITS-wide value stored per node. A collision only
+    /// costs a node heard on one slot reading as heard on another, which 12 bits makes remote.
+    uint16_t fingerprint() const;
+};
+
+/// Normalises to the modem fields actually in force, so editing a dormant one is not a slot change.
+LoraSlotSnapshot loraSlotSnapshotFrom(const meshtastic_Config_LoRaConfig &lora, const char *primaryChannelName);
+
+/// An EnvironmentMetrics held protobuf-encoded. A real sensor sets a handful of its 38 optional fields, so this is
+/// ~15-40 B where the decoded struct is 304 B. The bytes are exactly what nodes.proto stores for the submessage.
+struct PackedEnvironmentMetrics {
+    std::vector<uint8_t> bytes;
+
+    bool pack(const meshtastic_EnvironmentMetrics &metrics);
+    bool unpack(meshtastic_EnvironmentMetrics &out) const;
+};
+
 class NodeDB
 {
     // NodeNum provisionalNodeNum; // if we are trying to find a node num this is our current attempt
@@ -293,7 +345,7 @@ class NodeDB
     std::map<NodeNum, meshtastic_DeviceMetrics> nodeTelemetry;
 #endif
 #if !MESHTASTIC_EXCLUDE_ENVIRONMENTDB
-    std::map<NodeNum, meshtastic_EnvironmentMetrics> nodeEnvironment;
+    std::map<NodeNum, PackedEnvironmentMetrics> nodeEnvironment;
 #endif
 #if !MESHTASTIC_EXCLUDE_STATUSDB
     std::map<NodeNum, meshtastic_StatusMessage> nodeStatus;
@@ -312,6 +364,9 @@ class NodeDB
     bool saveToDisk(int saveWhat = SEGMENT_CONFIG | SEGMENT_MODULECONFIG | SEGMENT_DEVICESTATE | SEGMENT_CHANNELS |
                                    SEGMENT_NODEDATABASE);
 
+    /// Write node changes that were deferred, at most once a minute. Called from the main loop.
+    void saveNodeDatabaseIfDirty();
+
     /** Reinit radio config if needed, because either:
      * a) sometimes a buggy android app might send us bogus settings or
      * b) the client set factory_reset
@@ -325,6 +380,22 @@ class NodeDB
     /// given a subpacket sniffed from the network, update our DB state
     /// we updateGUI and updateGUIforNode if we think our this change is big enough for a redraw
     void updateFrom(const meshtastic_MeshPacket &p);
+
+    /// Record that a node already in the database was heard over our radio. Runs for every decoded radio
+    /// packet, so it covers the ones updateFrom() never sees; admits no node.
+    void noteRfHear(const meshtastic_MeshPacket &mp);
+
+    /// Re-read which slot this radio is committed to. Cheap, touches no node and writes nothing, so
+    /// it is safe on every config write - a client hopping presets just moves it and moves it back.
+    void refreshCommittedLoraSlot();
+
+    /// Fingerprint of the slot the radio is committed to, which a node's stored slot is compared
+    /// against to derive NodeInfo.heard_on_current_lora.
+    uint16_t committedLoraSlot() const { return committedSlot; }
+
+    /// Declare that config.lora holds a temporary radio switch - a beacon keying up on another preset.
+    /// While set the committed slot is pinned, so neither the switch nor its restore reads as a move.
+    void setLoraSlotTransient(bool transient) { loraSlotTransient = transient; }
 
     void addFromContact(const meshtastic_SharedContact);
 
@@ -409,7 +480,7 @@ class NodeDB
     size_t getNumOnlineMeshNodes(bool localOnly = false);
 
     void initConfigIntervals(), initModuleConfigIntervals(), resetNodes(bool keepFavorites = false),
-        removeNodeByNum(NodeNum nodeNum);
+        removeNodeByNum(NodeNum nodeNum, bool save = true);
 
     bool factoryReset(bool eraseBleBonds = false);
 
@@ -448,9 +519,17 @@ class NodeDB
     /// Se llama al aceptar una identidad (updateUser) y al oir un paquete (updateFrom).
     void checkAndRegisterRAMAutoFavorite(meshtastic_NodeInfoLite *info);
 
-    /// NAVARICO-V6 (portado de NavaTastic V5.1): cuenta los favoritos "huerfanos" (favoritos de los
-    /// que no se ha oido nada: last_heard == 0). Sirve para limitar su numero en AdminModule.
+    /// NAVARICO-V6 (portado de NavaTastic V5.1): cuenta los favoritos "huerfanos", es decir, anadidos
+    /// por su ID y de los que aun no se conoce la identidad. addFavoriteById() limita su numero.
     int countOrphanFavorites();
+
+    /// DECISION DEL PROYECTO, NO QUITAR: un favorito se puede anadir solo con su ID, AUNQUE EL NODO NO
+    /// ESTE EN LA NodeDB. En mallas grandes la tabla rota y el nodo puede no estar cuando hace falta.
+    /// Lo usan /nava fav add y el mensaje de administracion set_favorite_node.
+    enum class FavoriteResult { OK, InvalidId, OrphanLimit, ProtectedLimit };
+    static constexpr int MAX_ORPHAN_FAVORITES = 10;
+    /// Marca el favorito (creando la entrada si falta). NO guarda: lo hace quien llama.
+    FavoriteResult addFavoriteById(NodeNum n);
     /// Find a node in our DB, create an empty NodeInfoLite if missing (evicting
     /// the oldest non-protected node when full). Public so admin handlers can
     /// register a node we have not heard from yet (e.g. to block it by ID).
@@ -481,6 +560,15 @@ class NodeDB
     /// Key-agnostic "should n's signable traffic arrive signed", per hot bitfield or warm
     /// xeddsa-signed bit - hot-only gates would let a warm-evicted signer be impersonated with unsigned frames.
     bool isKnownXeddsaSigner(NodeNum n);
+
+    /// Whether an unsigned identity update from n heard on channelIndex must be refused: Balanced and
+    /// Strict refuse one from a known signer, except on an AES-CCM channel, whose tag authenticates it.
+    bool refusesUnsignedIdentity(NodeNum n, uint8_t channelIndex, bool xeddsaSigned);
+
+    /// Tell the client that an unsigned identity update from n was refused, when it would have changed the
+    /// node's stored name or role, naming the node and how to accept its updates again. At most one notice per
+    /// REFUSED_IDENTITY_NOTICE_INTERVAL_MS.
+    void notifyRefusedIdentity(NodeNum n, const meshtastic_User &claimed);
 
     /// Provenance of a bare-key commit that deliberately bypasses updateUser()'s
     /// User-payload / TOFU-pin path. Maps to the TrafficManagement cache's `proven` flag:
@@ -547,11 +635,7 @@ class NodeDB
         meshtastic_DeviceMetrics scratch;
         return copyNodeTelemetry(n, scratch);
     }
-    bool hasNodeEnvironment(NodeNum n) const
-    {
-        meshtastic_EnvironmentMetrics scratch;
-        return copyNodeEnvironment(n, scratch);
-    }
+    bool hasNodeEnvironment(NodeNum n) const;
     bool hasNodeStatus(NodeNum n) const
     {
         meshtastic_StatusMessage scratch;
@@ -584,6 +668,9 @@ class NodeDB
     // returns true if the maximum number of nodes is reached or we are running low on memory
     bool isFull();
 
+    // returns true only if more than half the node slots are still empty (and memory is not tight)
+    bool isHalfEmpty() const;
+
     void clearLocalPosition();
 
     void setLocalPosition(meshtastic_Position position, bool timeOnly = false)
@@ -608,6 +695,12 @@ class NodeDB
 #if !defined(MESHTASTIC_EXCLUDE_PKI)
     bool checkLowEntropyPublicKey(const meshtastic_Config_SecurityConfig_public_key_t &keyToTest);
 #endif
+#if !(MESHTASTIC_EXCLUDE_PKI_KEYGEN || MESHTASTIC_EXCLUDE_PKI)
+    bool generateBlacklistCheckedKeyPair();
+    bool derivePublicKeyFromPrivate();
+    /// True when crc32(key), the node number it would give us, is reserved (0-9) or broadcast.
+    static bool keyYieldsReservedNodeNum(const meshtastic_Config_SecurityConfig_public_key_t &key);
+#endif
 
     /// Consolidate crypto key generation logic used across multiple modules
     /// @param privateKey Optional 32-byte private key to use. If nullptr, generates new random keys.
@@ -620,6 +713,10 @@ class NodeDB
     /// Mint the identity keypair outside the boot path and re-seat my_node_num == crc32(public_key).
     /// @return true if my_node_num moved; the caller must then also persist SEGMENT_DEVICESTATE | SEGMENT_NODEDATABASE.
     bool ensurePkiIdentity();
+
+    /// Boot-time clamp of the preset-derived LoRa fields, run once the channels are loaded: the
+    /// frequency slot check hashes the primary channel's name.
+    void clampLoadedLoraConfig();
 
     bool backupPreferences(meshtastic_AdminMessage_BackupLocation location);
     bool restorePreferences(meshtastic_AdminMessage_BackupLocation location,
@@ -668,6 +765,8 @@ class NodeDB
   private:
     mutable concurrency::Lock satelliteMutex;
     bool duplicateWarned = false;
+    static constexpr uint32_t REFUSED_IDENTITY_NOTICE_INTERVAL_MS = 60 * 60 * 1000UL;
+    uint32_t lastRefusedIdentityNoticeMs = 0;
     bool localPositionUpdatedSinceBoot = false;
     bool migrationSavePending = false;
     /// Set when loadFromDisk() hit a present-but-undecodable config (DECODE_FAILED). The ctor uses it to
@@ -686,6 +785,11 @@ class NodeDB
     uint32_t lastFullEvictionMs = 0; // when we last evicted to admit a new node, once the db is full
     uint32_t lastBackupAttempt = 0;  // when we last tried a backup automatically or manually
     uint32_t lastSort = 0;           // When last sorted the nodeDB
+
+    bool nodeDatabaseDirty = false; // nodes.proto is behind the in-memory db
+    void stampRfHear(meshtastic_NodeInfoLite *info, const meshtastic_MeshPacket &mp);
+    int onReboot(void *unused);
+    CallbackObserver<NodeDB, void *> rebootObserver = CallbackObserver<NodeDB, void *>(this, &NodeDB::onReboot);
 
     /// See NodeHeardAt. Caps how many distinct nodes can be dated once the clock arrives; a node
     /// pushed out by reuse-oldest just stays "last heard: unknown", the same as before this table.
@@ -711,6 +815,11 @@ class NodeDB
     /// Eviction ranking with current-boot stamps newer than every persisted epoch.
     EvictionRecency evictionRecency(const meshtastic_NodeInfoLite *n) const;
     static bool evictionRecencyOlder(EvictionRecency candidate, EvictionRecency incumbent);
+
+    /// The slot this radio is committed to; see refreshCommittedLoraSlot().
+    uint16_t committedSlot = 0;
+    bool loraSlotTransient = false;
+    LoraSlotSnapshot currentLoraSlot() const;
 
     /*
      * Internal boolean to track sorting paused
@@ -762,6 +871,13 @@ class NodeDB
     bool saveChannelsToDisk();
     bool saveDeviceStateToDisk();
     bool saveNodeDatabaseToDisk();
+    // ¿Es este nodo de los que el modo RAM-only persiste? MISMA condicion que el filtro de
+    // saveNodeDatabaseToDisk(), definida UNA sola vez para que las dos no puedan divergir.
+    bool nodeIsPersistedInRamOnly(const meshtastic_NodeInfoLite &node);
+    // Marca la base como pendiente de escribir solo si el nodo se persiste (ver NodeDB.cpp).
+    void markNodeDatabaseDirty(const meshtastic_NodeInfoLite &node);
+    // true si ya toca un guardado automatico (primero a los 10 min de arrancar; luego cada 6 h).
+    bool nodeDatabaseAutosaveDue() const;
     void sortMeshDB();
 
     // Defined in NodeDBLegacyMigration.cpp. Decodes /prefs/nodes.proto via
@@ -773,6 +889,8 @@ class NodeDB
     // temp vectors. Must be paired - disarm before any other NodeDatabase decode.
     void armNodeDatabaseDecodeTargets();
     void disarmNodeDatabaseDecodeTargets();
+    void armNodeDatabaseEncodeSources();
+    void disarmNodeDatabaseEncodeSources();
 };
 
 extern NodeDB *nodeDB;
@@ -833,14 +951,32 @@ extern uint32_t error_address;
 // Use this instead of `if (snr_q4)`. Legacy records (bit clear) are unambiguously "unknown".
 #define NODEINFO_BITFIELD_HAS_SNR_SHIFT 10
 #define NODEINFO_BITFIELD_HAS_SNR_MASK (1u << NODEINFO_BITFIELD_HAS_SNR_SHIFT)
-// NAVARICO-V6: "nodo verificado criptograficamente como administrador". Es un bit LOCAL de cada
-// nodo (el mensaje User que viaja por radio NO lleva este campo), asi que su posicion no afecta a
-// la malla.
-// OJO, COLISION EVITADA: en NavaTastic V5.1 (sobre 2.7.26) este bit era el 3, pero en 2.8 el bit 3
-// ya es NODEINFO_BITFIELD_IS_FAVORITE. Mantener el 3 habria hecho que marcar un favorito
-// convirtiera al nodo en administrador verificado (y al reves). Se usa el 11, que la propia 2.8
-// deja reservado para esto ("Bits 11..31 reserved for future single-bit flags").
-#define NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_SHIFT 11
+// MESHTASTIC 2.8.1: Set on a genuine RF hear, and with it the slot fingerprint below. Clear means
+// never heard over our own radio, so the fingerprint is meaningless - legacy records read that way
+// and are correct.
+#define NODEINFO_BITFIELD_HAS_RF_HEAR_SHIFT 11
+#define NODEINFO_BITFIELD_HAS_RF_HEAR_MASK (1u << NODEINFO_BITFIELD_HAS_RF_HEAR_SHIFT)
+// MESHTASTIC 2.8.1: Bits 12..23: fingerprint of the LoRa slot this node was last heard on.
+// NodeInfo.heard_on_current_lora is derived from it matching the slot the radio is committed to,
+// which is what makes scanning harmless.
+#define NODEINFO_BITFIELD_HEARD_SLOT_SHIFT 12
+#define NODEINFO_BITFIELD_HEARD_SLOT_BITS 12
+#define NODEINFO_BITFIELD_HEARD_SLOT_MASK (((1u << NODEINFO_BITFIELD_HEARD_SLOT_BITS) - 1) << NODEINFO_BITFIELD_HEARD_SLOT_SHIFT)
+// NAVARICO-V6 (30/09/2026) -- COLISION EVITADA CON MESHTASTIC 2.8.1. LEER ANTES DE TOCAR.
+// La 2.8.1 define el bit 11 como NODEINFO_BITFIELD_HAS_RF_HEAR ("oido de verdad por nuestra radio")
+// y los bits 12..23 como la HUELLA DEL SLOT en que se oyo. Nosotros teniamos el pestillo de
+// administrador verificado (IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN) EN EL BIT 11.
+// Si se hubieran pegado los defines de la 2.8.1 sin mover el nuestro, el pestillo habria quedado
+// ENCIMA de HAS_RF_HEAR: el firmware marcaría HAS_RF_HEAR (bit 11) en CADA nodo oido por radio, y
+// cualquiera de esos bits habria autorizado comandos de difusion como administrador verificado.
+// Es decir: un agujero de seguridad del tipo del hallazgo H9 de la auditoria.
+// SOLUCION: nuestro pestillo se mueve al bit 24, el primero que la 2.8.1 deja reservado
+// ("Bits 24..31 reserved for future single-bit flags"). Sigue siendo un bit LOCAL de cada nodo (el
+// mensaje User que viaja por radio NO lleva este campo), asi que su posicion no afecta a la malla.
+// EFECTO EN NODOS YA DESPLEGADOS, en la direccion SEGURA: un nodo que hoy estuviera marcado como
+// admin (bit 11) pasara a leerse como NO admin (bit 24 a cero) y tendra que volver a acreditarse
+// una vez. Se pierde autoridad, no se gana: nunca al reves.
+#define NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_SHIFT 24
 #define NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_MASK (1u << NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_SHIFT)
 
 // Convenience accessors so call sites read like the old struct fields.
@@ -889,6 +1025,32 @@ inline bool nodeInfoLiteHasXeddsaSigned(const meshtastic_NodeInfoLite *n)
 inline bool nodeInfoLiteHasSnr(const meshtastic_NodeInfoLite *n)
 {
     return n && (n->bitfield & NODEINFO_BITFIELD_HAS_SNR_MASK);
+}
+
+inline bool nodeInfoLiteHasRfHear(const meshtastic_NodeInfoLite *n)
+{
+    return n && (n->bitfield & NODEINFO_BITFIELD_HAS_RF_HEAR_MASK);
+}
+
+inline uint16_t nodeInfoLiteHeardSlot(const meshtastic_NodeInfoLite *n)
+{
+    return n ? (n->bitfield & NODEINFO_BITFIELD_HEARD_SLOT_MASK) >> NODEINFO_BITFIELD_HEARD_SLOT_SHIFT : 0;
+}
+
+/// Record that this node was just heard over RF on `slot`.
+inline void nodeInfoLiteSetHeardSlot(meshtastic_NodeInfoLite *n, uint16_t slot)
+{
+    if (!n)
+        return;
+    n->bitfield = (n->bitfield & ~NODEINFO_BITFIELD_HEARD_SLOT_MASK) |
+                  (((uint32_t)slot << NODEINFO_BITFIELD_HEARD_SLOT_SHIFT) & NODEINFO_BITFIELD_HEARD_SLOT_MASK) |
+                  NODEINFO_BITFIELD_HAS_RF_HEAR_MASK;
+}
+
+/// True iff this node was last heard over RF on the slot the radio is committed to right now.
+inline bool nodeInfoLiteHeardOnSlot(const meshtastic_NodeInfoLite *n, uint16_t committedSlot)
+{
+    return nodeInfoLiteHasRfHear(n) && nodeInfoLiteHeardSlot(n) == committedSlot;
 }
 /// A node that the eviction/migration paths must not drop: a favourite, an
 /// ignored (blocked) node, or a manually-verified key.

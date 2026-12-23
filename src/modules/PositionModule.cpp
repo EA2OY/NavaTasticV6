@@ -9,6 +9,7 @@
 #include "Router.h"
 #include "TransmitHistory.h"
 #include "TypeConversions.h"
+#include "UptimeClock.h"
 #include "airtime.h"
 #include "configuration.h"
 #include "gps/GPSLog.h"
@@ -16,7 +17,7 @@
 #include "gps/RTC.h"
 #include "main.h"
 #include "meshUtils.h"
-#include "meshtastic/atak.pb.h"
+#include "modules/AtakPluginModule.h"
 #include "sleep.h"
 #include "target_specific.h"
 #include <Throttle.h>
@@ -34,6 +35,7 @@ PositionModule::PositionModule()
     if (transmitHistory) {
         uint32_t restored = transmitHistory->getLastSentToMeshMillis(meshtastic_PortNum_POSITION_APP);
         if (restored != 0) {
+            // unset-sentinel-ok: the enclosing restored != 0 already rules out the unset value
             lastGpsSend = restored;
             LOG_INFO("Position: restored lastGpsSend from transmit history");
         }
@@ -82,6 +84,9 @@ bool PositionModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
 #endif
 
             nodeDB->setLocalPosition(p, true);
+            // Keep `precision` current for this channel on this early-return path too, as allocReply() reads it.
+            // The on-wire truncation of our own positions is applied in Router::send().
+            precision = getPositionPrecisionForChannel(mp.channel);
             return false;
         } else {
             LOG_TRACE("Incoming update from MYSELF");
@@ -118,20 +123,6 @@ bool PositionModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
 #endif
 
     return false; // Let others look at this message also if they want
-}
-
-void PositionModule::alterReceivedProtobuf(meshtastic_MeshPacket &mp, meshtastic_Position *p)
-{
-    // Phone position packets need to be truncated to the channel precision
-    if (isFromUs(&mp)) {
-        if (precision == 0)
-            LOG_DEBUG("Strip phone position: channel precision 0");
-        else if (precision < 32)
-            LOG_DEBUG("Truncate phone position to channel precision %i", precision);
-        applyPositionPrecision(*p, precision);
-        mp.decoded.payload.size =
-            pb_encode_to_bytes(mp.decoded.payload.bytes, sizeof(mp.decoded.payload.bytes), &meshtastic_Position_msg, p);
-    }
 }
 
 void PositionModule::trySetRtc(meshtastic_Position p, bool isLocal, bool forceUpdate)
@@ -196,7 +187,6 @@ meshtastic_MeshPacket *PositionModule::allocPositionPacket(uint32_t atPrecision)
         if (nodeDB->copyNodePosition(node->num, cachedSelf))
             nodeDB->setLocalPosition(TypeConversions::ConvertToPosition(cachedSelf));
     }
-    localPosition.seq_number++;
 
     if (localPosition.latitude_i == 0 && localPosition.longitude_i == 0) {
         LOG_WARN("Skip position send: lat/lon zero");
@@ -227,20 +217,7 @@ meshtastic_MeshPacket *PositionModule::allocPositionPacket(uint32_t atPrecision)
         p.location_source = localPosition.location_source;
     }
 
-    if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_ALTITUDE) {
-        if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_ALTITUDE_MSL) {
-            p.altitude = localPosition.altitude;
-            p.has_altitude = true;
-        } else {
-            p.altitude_hae = localPosition.altitude_hae;
-            p.has_altitude_hae = true;
-        }
-
-        if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_GEOIDAL_SEPARATION) {
-            p.altitude_geoidal_separation = localPosition.altitude_geoidal_separation;
-            p.has_altitude_geoidal_separation = true;
-        }
-    }
+    copyAltitudeFields(p, localPosition, pos_flags);
 
     if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_DOP) {
         if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_HVDOP) {
@@ -256,8 +233,16 @@ meshtastic_MeshPacket *PositionModule::allocPositionPacket(uint32_t atPrecision)
     if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_TIMESTAMP)
         p.timestamp = localPosition.timestamp;
 
-    if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_SEQ_NO)
-        p.seq_number = localPosition.seq_number;
+    if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_SEQ_NO) {
+        // Only count position packets that we actually put together, and only when the caller
+        // asked for the field at all.
+        //
+        // Wraps from UINT32_MAX to 0 on the first packet after a boot, and a zero-valued field is
+        // not serialized in proto3, so that packet omits seq_number and is recognisable as a
+        // reboot. Every later packet counts up 1, 2, 3, ...
+        positionSequenceNumber++;
+        p.seq_number = positionSequenceNumber;
+    }
 
     if (pos_flags & meshtastic_Config_PositionConfig_PositionFlags_HEADING) {
         p.ground_track = localPosition.ground_track;
@@ -291,7 +276,7 @@ meshtastic_MeshPacket *PositionModule::allocReply()
 
     meshtastic_MeshPacket *reply = allocPositionPacket(precision);
     if (reply) {
-        lastSentReply = millis(); // Track when we sent this reply
+        lastSentReply = Time::skipZero(Time::getMillis()); // Track when we sent this reply
     }
     return reply;
 }
@@ -323,27 +308,14 @@ meshtastic_MeshPacket *PositionModule::allocAtakPli()
     meshtastic_MeshPacket *mp = allocDataPacket();
     if (!mp)
         return nullptr;
-    mp->decoded.portnum = meshtastic_PortNum_ATAK_PLUGIN_V2;
 
     meshtastic_TAKPacketV2 takPacket = meshtastic_TAKPacketV2_init_zero;
     takPacket.cot_type_id = meshtastic_CotType_CotType_a_f_G_U_C;
-
-    // Use TAK config for team/role if configured, otherwise use defaults (Cyan/TeamMember)
-    if (moduleConfig.has_tak && moduleConfig.tak.team != meshtastic_Team_Unspecifed_Color) {
-        takPacket.team = moduleConfig.tak.team;
-    } else {
-        takPacket.team = meshtastic_Team_Cyan;
-    }
-
-    if (moduleConfig.has_tak && moduleConfig.tak.role != meshtastic_MemberRole_Unspecifed) {
-        takPacket.role = moduleConfig.tak.role;
-    } else {
-        takPacket.role = meshtastic_MemberRole_TeamMember;
-    }
+    AtakPluginModule::fillSender(takPacket);
     takPacket.latitude_i = localPosition.latitude_i;
     takPacket.longitude_i = localPosition.longitude_i;
     takPacket.altitude = localPosition.altitude_hae;
-    takPacket.speed = localPosition.ground_speed;
+    takPacket.speed = groundSpeedKmhToCmPerSec(localPosition.ground_speed);
     // ground_track is stored as degrees * 1e5, course field expects degrees * 100
     int32_t course = localPosition.ground_track / 1000;
     if (course < 0)
@@ -364,51 +336,37 @@ meshtastic_MeshPacket *PositionModule::allocAtakPli()
         takPacket.alt_src = meshtastic_GeoPointSource_GeoPointSource_GPS;
     }
 
-    // Callsign - stored as plain string (no compression, apps handle that)
-    strncpy(takPacket.callsign, owner.long_name, sizeof(takPacket.callsign) - 1);
-    takPacket.callsign[sizeof(takPacket.callsign) - 1] = '\0';
     strncpy(takPacket.device_callsign, owner.long_name, sizeof(takPacket.device_callsign) - 1);
     takPacket.device_callsign[sizeof(takPacket.device_callsign) - 1] = '\0';
 
     // CoT uid - ATAK drops PLI entities with empty uid; derive stable "!<nodenum>" id.
     snprintf(takPacket.uid, sizeof(takPacket.uid), "!%08x", nodeDB->getNodeNum());
 
-    // Encode TAKPacketV2 protobuf, leaving room for flags byte prefix
-    uint8_t protobuf_bytes[sizeof(mp->decoded.payload.bytes) - 1];
-    size_t proto_size = pb_encode_to_bytes(protobuf_bytes, sizeof(protobuf_bytes), &meshtastic_TAKPacketV2_msg, &takPacket);
-
-    if (proto_size == 0) {
+    if (!AtakPluginModule::setPayload(mp, takPacket)) {
         LOG_ERROR("TAK V2 PLI packet encode failed");
         packetPool.release(mp);
         return nullptr;
     }
 
-    // Wire format: [flags byte][protobuf bytes]
-    // Flags byte 0xFF is a reserved sentinel meaning the remainder is an
-    // uncompressed raw protobuf payload (that is, no zstd dictionary ID is
-    // encoded in the flags byte). Decoders must check for this sentinel before
-    // applying any dictionary-ID masking/interpretation.
-    mp->decoded.payload.bytes[0] = 0xFF;
-    memcpy(mp->decoded.payload.bytes + 1, protobuf_bytes, proto_size);
-    mp->decoded.payload.size = proto_size + 1;
-
-    LOG_TRACE("TAK V2 PLI payload: %zu bytes (1 flags + %zu protobuf)", mp->decoded.payload.size, proto_size);
+    LOG_TRACE("TAK V2 PLI payload: %u bytes", mp->decoded.payload.size);
     return mp;
 }
 
-void PositionModule::sendOurPosition()
+bool PositionModule::sendOurPosition()
 {
     bool requestReplies = currentGeneration != radioGeneration;
-    currentGeneration = radioGeneration;
 
     // If we changed channels, ask everyone else for their latest info
     uint8_t positionChannel;
     if (findPositionChannel(positionChannel)) {
         LOG_INFO("Send pos@%x:6 to mesh (wantReplies=%d)", localPosition.timestamp, requestReplies);
-        sendOurPosition(NODENUM_BROADCAST, requestReplies, positionChannel);
-        return;
+        if (!sendOurPosition(NODENUM_BROADCAST, requestReplies, positionChannel))
+            return false;
+        currentGeneration = radioGeneration; // only a send that went out consumes the channel change
+        return true;
     }
     LOG_INFO("Skip pos@%x:6 broadcast; position sharing disabled on all channels", localPosition.timestamp);
+    return false;
 }
 
 // Position broadcasts are opt-in per channel in 2.8, but our own position still plays to the
@@ -431,11 +389,11 @@ bool PositionModule::sendOurPositionToPhone()
     return true;
 }
 
-void PositionModule::sendOurPosition(NodeNum dest, bool wantReplies, uint8_t channel, uint32_t forcedPrecision)
+bool PositionModule::sendOurPosition(NodeNum dest, bool wantReplies, uint8_t channel, uint32_t forcedPrecision)
 {
     if (!config.position.fixed_position && !nodeDB->hasLocalPositionSinceBoot()) {
         LOG_DEBUG("Skip position send; no fresh position since boot");
-        return;
+        return false;
     }
 
     // cancel any not yet sent (now stale) position packets
@@ -452,7 +410,7 @@ void PositionModule::sendOurPosition(NodeNum dest, bool wantReplies, uint8_t cha
     meshtastic_MeshPacket *p = allocPositionPacket(precision);
     if (p == nullptr) {
         LOG_DEBUG("allocPositionPacket returned a nullptr");
-        return;
+        return false;
     }
 
     p->to = dest;
@@ -467,7 +425,12 @@ void PositionModule::sendOurPosition(NodeNum dest, bool wantReplies, uint8_t cha
     if (channel > 0)
         p->channel = channel;
 
-    service->sendToMesh(p, RX_SRC_LOCAL, true);
+    // Rejected (full TX queue, duty cycle abort) means released unsent: never stamp the cadence.
+    ErrorCode res = service->sendToMesh(p, RX_SRC_LOCAL, true);
+    if (res != ERRNO_OK && res != ERRNO_SHOULD_RELEASE) {
+        LOG_WARN("Position send rejected by router: 0x%x", res);
+        return false;
+    }
 
     if (IS_ONE_OF(config.device.role, meshtastic_Config_DeviceConfig_Role_TRACKER,
                   meshtastic_Config_DeviceConfig_Role_TAK_TRACKER) &&
@@ -475,6 +438,7 @@ void PositionModule::sendOurPosition(NodeNum dest, bool wantReplies, uint8_t cha
         meshtastic_ClientNotification *notification = clientNotificationPool.allocZeroed();
         if (notification) {
             notification->level = meshtastic_LogRecord_Level_INFO;
+            notification->type = meshtastic_ClientNotification_NotificationType_POSITION_SENT_SLEEPING;
             notification->time = getValidTime(RTCQualityFromNet);
             sprintf(notification->message, "Sending position and sleeping for %us interval in a moment",
                     Default::getConfiguredOrDefaultMs(config.position.position_broadcast_secs, default_broadcast_interval_secs) /
@@ -485,6 +449,8 @@ void PositionModule::sendOurPosition(NodeNum dest, bool wantReplies, uint8_t cha
         LOG_DEBUG("Start next execution in 5s, then sleep");
         setIntervalFromNow(FIVE_SECONDS_MS);
     }
+
+    return true;
 }
 
 #define RUNONCE_INTERVAL 5000;
@@ -505,6 +471,23 @@ bool PositionModule::positionUnchangedSinceLastSend(const meshtastic_PositionLit
     }
 
     return positionWithinPrecisionCell(selfPos.latitude_i, selfPos.longitude_i, lastGpsLatitude, lastGpsLongitude, precisionBits);
+}
+
+void PositionModule::copyAltitudeFields(meshtastic_Position &to, const meshtastic_Position &from, uint32_t flags)
+{
+    if (!(flags & meshtastic_Config_PositionConfig_PositionFlags_ALTITUDE))
+        return;
+    if (flags & meshtastic_Config_PositionConfig_PositionFlags_ALTITUDE_MSL) {
+        to.altitude = from.altitude;
+        to.has_altitude = from.has_altitude;
+    } else {
+        to.altitude_hae = from.altitude_hae;
+        to.has_altitude_hae = from.has_altitude_hae;
+    }
+    if (flags & meshtastic_Config_PositionConfig_PositionFlags_GEOIDAL_SEPARATION) {
+        to.altitude_geoidal_separation = from.altitude_geoidal_separation;
+        to.has_altitude_geoidal_separation = from.has_altitude_geoidal_separation;
+    }
 }
 
 bool PositionModule::positionWithinPrecisionCell(int32_t aLat, int32_t aLon, int32_t bLat, int32_t bLon, uint32_t precision)
@@ -531,6 +514,13 @@ uint32_t PositionModule::effectiveBroadcastIntervalMs(uint32_t configuredInterva
     return configuredIntervalMs;
 }
 
+uint32_t PositionModule::groundSpeedKmhToCmPerSec(uint32_t kmh)
+{
+    // 1 km/h = 100000 cm / 3600 s = 250/9 cm/s
+    const uint64_t cmPerSec = (static_cast<uint64_t>(kmh) * 250 + 4) / 9;
+    return cmPerSec > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(cmPerSec);
+}
+
 int32_t PositionModule::runOnce()
 {
     if (sleepOnNextExecution == true) {
@@ -544,7 +534,7 @@ int32_t PositionModule::runOnce()
     if (node == nullptr)
         return RUNONCE_INTERVAL;
 
-    uint32_t now = millis();
+    uint32_t now = Time::stampMillis();
 
     // Local-only delivery, so it runs regardless of mesh opt-in state or channel utilization.
     // Only send while the queue is empty (phone assumed connected), like telemetry. The cadence
@@ -567,9 +557,7 @@ int32_t PositionModule::runOnce()
         return RUNONCE_INTERVAL;
     }
 
-    bool waitingForFreshPosition = (lastGpsSend == 0) && !config.position.fixed_position && !nodeDB->hasLocalPositionSinceBoot();
-
-    // Hold to the 6h floor when fixed_position (every role: pinning yourself forfeits the
+    // Hold to the stationary floor when fixed_position (every role: pinning yourself forfeits the
     // exception) or when stationary. A real move still goes out early via smart-broadcast below.
     // Not-fixed exceptions: lost-and-found broadcasts freely; trackers judge movement at their
     // own (unclamped) precision rather than the on-wire one (useConfiguredPrecision).
@@ -593,9 +581,12 @@ int32_t PositionModule::runOnce()
     bool posPeriodicaOff = (config.position.position_broadcast_secs == 0);
 
     if (!posPeriodicaOff && (lastGpsSend == 0 || msSinceLastSend >= effectiveIntervalMs)) {
-        if (waitingForFreshPosition) {
-            LOG_DEBUG_GPS("Skip initial position send; no fresh position since boot");
-        } else if (nodeDB->hasValidPosition(node)) {
+        // MESHTASTIC 2.8.1: la cadencia (lastGpsSend) se marca SOLO si el paquete salio de verdad.
+        // sendOurPosition() devuelve false cuando no hay posicion fresca desde el arranque (el caso
+        // que antes cubria la variable waitingForFreshPosition, que la 2.8.1 elimina) y tambien
+        // cuando el router rechaza el paquete (cola llena o corte por duty cycle). Antes se marcaba
+        // la cadencia ANTES de enviar, asi que un envio rechazado dejaba al nodo 6 h sin posicion.
+        if (nodeDB->hasValidPosition(node) && sendOurPosition()) {
             lastGpsSend = now;
 
             meshtastic_PositionLite selfPos;
@@ -606,7 +597,6 @@ int32_t PositionModule::runOnce()
 
             if (transmitHistory)
                 transmitHistory->setLastSentToMesh(meshtastic_PortNum_POSITION_APP);
-            sendOurPosition();
             if (config.device.role == meshtastic_Config_DeviceConfig_Role_LOST_AND_FOUND) {
                 sendLostAndFoundText();
             }
@@ -615,28 +605,10 @@ int32_t PositionModule::runOnce()
         const meshtastic_NodeInfoLite *node2 = service->refreshLocalMeshNode(); // should guarantee there is now a position
 
         if (nodeDB->hasValidPosition(node2)) {
-            // The minimum time (in seconds) that would pass before we are able to send a new position packet.
-
             meshtastic_PositionLite selfPos;
             if (!nodeDB->copyNodePosition(node->num, selfPos))
                 return RUNONCE_INTERVAL; // Defensive: hasValidPosition should imply this is non-null
-            auto smartPosition = getDistanceTraveledSinceLastSend(selfPos);
-            msSinceLastSend = now - lastGpsSend;
-
-            if (smartPosition.hasTraveledOverThreshold &&
-                Throttle::execute(
-                    &lastGpsSend, minimumTimeThreshold, []() { positionModule->sendOurPosition(); },
-                    []() { LOG_DEBUG_GPS("Skip smart broadcast: time throttled"); })) {
-
-                LOG_DEBUG("Sent smart pos@%x:6 to mesh (distanceTraveled=%fm, minDistanceThreshold=%im, timeElapsed=%ims, "
-                          "minTimeInterval=%ims)",
-                          localPosition.timestamp, smartPosition.distanceTraveled, smartPosition.distanceThreshold,
-                          msSinceLastSend, minimumTimeThreshold);
-
-                // Set the current coords as our last ones, after we've compared distance with current and decided to send
-                lastGpsLatitude = selfPos.latitude_i;
-                lastGpsLongitude = selfPos.longitude_i;
-            }
+            trySmartBroadcast(selfPos, now);
         }
     }
 
@@ -718,6 +690,35 @@ struct SmartPosition PositionModule::getDistanceTraveledSinceLastSend(meshtastic
                          .hasTraveledOverThreshold = distanceTraveled >= distanceTravelThreshold};
 }
 
+// MESHTASTIC 2.8.1: emision "inteligente" por movimiento, extraida a su propia funcion. Se adopta
+// tal cual. El unico matiz NUESTRO es que los dos puntos que la llaman estan detras de la puerta
+// posPeriodicaOff (apagado de posicion de /nava), que se conserva.
+void PositionModule::trySmartBroadcast(const meshtastic_PositionLite &selfPos, uint32_t nowMs)
+{
+    auto smartPosition = getDistanceTraveledSinceLastSend(selfPos);
+    if (!smartPosition.hasTraveledOverThreshold)
+        return;
+
+    if (!Throttle::hasElapsed(lastGpsSend, minimumTimeThreshold)) {
+        LOG_DEBUG_GPS("Skip smart broadcast: time throttled");
+        return;
+    }
+
+    uint32_t msSinceLastSend = nowMs - lastGpsSend;
+    if (!sendOurPosition())
+        return;
+
+    lastGpsSend = Time::skipZero(nowMs); // nowMs is a parameter, so guard at the store as well
+    if (transmitHistory)
+        transmitHistory->setLastSentToMesh(meshtastic_PortNum_POSITION_APP);
+    LOG_DEBUG("Sent smart pos@%x:6 to mesh (distanceTraveled=%fm, minDistanceThreshold=%im, timeElapsed=%ims, "
+              "minTimeInterval=%ims)",
+              localPosition.timestamp, smartPosition.distanceTraveled, smartPosition.distanceThreshold, msSinceLastSend,
+              minimumTimeThreshold);
+    lastGpsLatitude = selfPos.latitude_i;
+    lastGpsLongitude = selfPos.longitude_i;
+}
+
 void PositionModule::handleNewPosition()
 {
     // V5.3 (bloque 4): con la posicion apagada (position_broadcast_secs == 0) tampoco se emite por
@@ -734,21 +735,7 @@ void PositionModule::handleNewPosition()
         meshtastic_PositionLite selfPos;
         if (!nodeDB->copyNodePosition(node->num, selfPos))
             return;
-        auto smartPosition = getDistanceTraveledSinceLastSend(selfPos);
-        uint32_t msSinceLastSend = millis() - lastGpsSend;
-        if (smartPosition.hasTraveledOverThreshold &&
-            Throttle::execute(
-                &lastGpsSend, minimumTimeThreshold, []() { positionModule->sendOurPosition(); },
-                []() { LOG_DEBUG_GPS("Skip smart broadcast: time throttled"); })) {
-            LOG_DEBUG("Sent smart pos@%x:6 to mesh (distanceTraveled=%fm, minDistanceThreshold=%im, timeElapsed=%ims, "
-                      "minTimeInterval=%ims)",
-                      localPosition.timestamp, smartPosition.distanceTraveled, smartPosition.distanceThreshold, msSinceLastSend,
-                      minimumTimeThreshold);
-
-            // Set the current coords as our last ones, after we've compared distance with current and decided to send
-            lastGpsLatitude = selfPos.latitude_i;
-            lastGpsLongitude = selfPos.longitude_i;
-        }
+        trySmartBroadcast(selfPos, Time::stampMillis());
     }
 }
 

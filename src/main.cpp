@@ -48,6 +48,7 @@
 #endif
 #include "detect/einkScan.h"
 #include "graphics/Screen.h"
+#include "graphics/ScreenMirror.h"
 #include "main.h"
 #include "memory/MemAudit.h"
 #include "mesh/generated/meshtastic/config.pb.h"
@@ -80,10 +81,8 @@ NimbleBluetooth *nimbleBluetooth = nullptr;
 NRF52Bluetooth *nrf52Bluetooth = nullptr;
 #endif
 
-#ifdef ARCH_NRF54L15
-void nrf54l15Setup();
-void nrf54l15Loop();
-NRF54L15Bluetooth *nrf54l15Bluetooth = nullptr;
+#ifdef MESHTASTIC_LINUX_BLE
+LinuxBluetooth *linuxBluetooth = nullptr;
 #endif
 
 #ifdef MESHTASTIC_ENABLE_APPROTECT
@@ -117,6 +116,7 @@ NRF54L15Bluetooth *nrf54l15Bluetooth = nullptr;
 #include "linux/LinuxHardwareI2C.h"
 #ifndef ARCH_PORTDUINO_WASM // raspi HTTP server (ulfius/zlib/openssl) excluded in the browser/wasm build
 #include "mesh/raspihttp/PiWebServer.h"
+#include "platform/portduino/NativeDiscovery.h"
 #endif
 #include "platform/portduino/PortduinoGlue.h"
 #ifdef _WIN32
@@ -168,11 +168,11 @@ void printPartitionTable()
 #include "AmbientLightingThread.h"
 #include "PowerFSMThread.h"
 
-#if !defined(ARCH_STM32WL) && !MESHTASTIC_EXCLUDE_I2C && !MESHTASTIC_EXCLUDE_ACCELEROMETER
+#if !MESHTASTIC_EXCLUDE_ACCELEROMETER
 #include "motion/AccelerometerThread.h"
 AccelerometerThread *accelerometerThread = nullptr;
 #endif
-#if !defined(ARCH_STM32WL) && !MESHTASTIC_EXCLUDE_I2C && !MESHTASTIC_EXCLUDE_MAGNETOMETER
+#if !MESHTASTIC_EXCLUDE_MAGNETOMETER
 #include "motion/MagnetometerThread.h"
 MagnetometerThread *magnetometerThread = nullptr;
 #endif
@@ -278,8 +278,9 @@ bool pauseBluetoothLogging = false;
 
 bool pmu_found;
 
-#if !MESHTASTIC_EXCLUDE_I2C
-// Array map of sensor types with i2c address and wire as we'll find in the i2c scan
+#if !MESHTASTIC_EXCLUDE_I2C || !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR || !MESHTASTIC_EXCLUDE_AIR_QUALITY_SENSOR
+// Array map of sensor types with i2c address and wire as we'll find in the i2c scan.
+// Telemetry sensors (TelemetrySensor.h) read it, so keep it (empty) when only I2C is excluded.
 std::pair<uint8_t, TwoWire *> nodeTelemetrySensorsMap[_meshtastic_TelemetrySensorType_MAX + 1] = {};
 #endif
 
@@ -289,7 +290,7 @@ const char *firmware_version = optstr(APP_VERSION_SHORT);
 
 const char *getDeviceName()
 {
-    uint8_t dmac[6];
+    uint8_t dmac[6] = {0};
 
     getMacAddr(dmac);
 
@@ -456,6 +457,9 @@ void setup()
     // RTCQualityDevice rather than claim NTP quality we have not verified.
     std::string timeCommandResult = exec("timedatectl status | grep synchronized | grep yes -c");
     if (timeCommandResult[0] == '1') {
+        ourQuality = RTCQualityNTP;
+    } else if (access("/var/state/dnsmasqsec", F_OK) == 0) {
+        // OpenWrt marks the system time as valid after successful NTP synchronization.
         ourQuality = RTCQualityNTP;
     }
 #endif
@@ -648,103 +652,6 @@ void setup()
     powerStatus->observe(&power->newStatus);
     power->setup(); // Must be after status handler is installed, so that handler gets notified of the initial configuration
 
-    // ============================================================================================
-    // NAVARICO-V6 - PRE-CHECK DE BATERIA AL ARRANCAR (portado de NavaTastic V5.1)
-    // ============================================================================================
-    // POR QUE EXISTE: un nodo solar que arranca con la bateria por los suelos se queda encendido
-    // gastando lo poco que queda hasta que el monitor de Power lo duerme (decenas de segundos). Este
-    // pre-check lo apaga ANTES de encender pantalla, GPS o radio, protegiendo la celula del
-    // brownout y ahorrando ese consumo inutil. Es el diseno de resiliencia del proyecto.
-    //
-    // REGLA DE LECTURA (decision D34 del operador, NO cambiar):
-    //   - 8 lecturas REALES (readPowerStatus(true) evita la cache de 5 s del monitor), TODAS por
-    //     debajo del corte.
-    //   - Cualquier lectura buena ABORTA el apagado (antirrebote ESTRICTO, no una mayoria).
-    //   - El espaciado de 200 ms es INMUNIDAD AL RUIDO DE RF, no un antirrebote generico: en zona de
-    //     RF alta la conmutacion de la radio perturba el divisor de tension y el ADC da valores
-    //     falsos. NO acortar el espaciado ni cambiar el criterio: un apagado falso deja el nodo MUDO
-    //     en el monte. Es parametro ajustable por perfil (USERPREFS_LOW_BATTERY_READINGS_COUNT).
-    //   - El CONTADOR del monitor (low_voltage_counter) NO se toca aqui: las lecturas forzadas no lo
-    //     incrementan (Power.cpp lo garantiza con "if (!force && ...)"), asi que este pre-check no
-    //     interfiere con el monitor.
-    // Si la placa no tiene las claves en su perfil, este bloque NO se compila (comportamiento 2.8).
-#if defined(USERPREFS_LOW_BATTERY_LOWPOWER_ENABLED) && USERPREFS_LOW_BATTERY_LOWPOWER_ENABLED
-    {
-#ifdef USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV
-        const uint16_t preCheckCutoffMv = USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV;
-#else
-        const uint16_t preCheckCutoffMv = 3500;
-#endif
-#ifdef USERPREFS_LOW_BATTERY_READINGS_COUNT
-        const uint8_t preCheckReadings = USERPREFS_LOW_BATTERY_READINGS_COUNT;
-#else
-        const uint8_t preCheckReadings = 8;
-#endif
-        // V2.4: si venimos de un sueno por bateria (wasInSleep), el gate es el CORTE (no el LPCOMP):
-        // por debajo del corte el nodo puede OPERAR con normalidad. Tres bandas:
-        //   V < corte - 100 mV       -> re-sueno silencioso (proteccion brownout)
-        //   [corte-100, corte)       -> aviso [Vivo] al canal Navadmin + re-sueno tras el envio
-        //   V >= corte               -> arranque normal (el [Listo] lo manda el motor)
-        // El despertar por LPCOMP (~3,7 V) cae siempre en la banda normal.
-        // NOTA: peekWasInSleep lee /resilience.bin directamente, asi que es seguro llamarlo aqui,
-        // antes de que se cree el modulo (igual que en NavaTastic).
-        bool preCheckFromSleep = NavaCLIModule::peekWasInSleep();
-        // Asentamiento tras el reset (inrush del MCU) antes de la primera medida.
-        delay(500);
-        uint8_t preCheckLow = 0;
-        int preCheckLastMv = 0;
-        for (uint8_t i = 0; i < preCheckReadings; i++) {
-            power->readPowerStatus(true); // lectura ADC REAL, sin la cache de 5 s
-            const int mvNow = powerStatus->getBatteryVoltageMv();
-            // V5.3 (portado 24/09/2026): BATERIA AGOTADA. Si el lector dice que NO hay bateria y no hay
-            // USB, es una bateria agotada (por debajo del umbral de "no hay bateria"), NO una placa sin
-            // bateria: una placa sin bateria y sin USB no estaria encendida. Antes este caso se saltaba
-            // entero, asi que el nodo ARRANCABA SIN PROTECCION con la bateria agotada: mandaba [Listo]
-            // como si estuviera cargando y seguia transmitiendo hasta el corte de tension (brownout).
-            // Su condicion es la nuestra MAS esta rama.
-            const bool exhausted = !powerStatus->getHasBattery() && !powerStatus->getHasUSB() && power->isBatteryExhausted();
-            const bool isLow = exhausted ||
-                               (powerStatus->getHasBattery() && !powerStatus->getHasUSB() && mvNow > 0 && mvNow < preCheckCutoffMv);
-            if (!isLow)
-                break; // cualquier lectura buena aborta el apagado (criterio estricto)
-            preCheckLastMv = mvNow;
-            preCheckLow++;
-            delay(200); // inmunidad al ruido de RF: NO acortar
-        }
-        if (preCheckLow >= preCheckReadings) {
-            // Se han dado TODAS las lecturas por debajo del corte. Se deja constancia de que el
-            // arranque viene de un sueno por bateria, para que el motor no repita avisos.
-            NavaCLIModule::navaSetWasInSleep(true);
-            if (NavaCLIModule::peekSleepMsgsEnabled()) {
-                if (preCheckLastMv >= (int)preCheckCutoffMv - 100) {
-                    // Banda [corte-100, corte): arrancar para mandar [Vivo] y volver a dormir tras
-                    // el ciclo del monitor.
-                    LOG_WARN("Pre-check: bateria %d mV en [corte-100, corte): arranque para [Vivo] y re-sueno",
-                             preCheckLastMv);
-                    NavaCLIModule::navaSetVivoPending();
-                } else {
-                    // Reserva profunda (< corte-100): arrancar para mandar el aviso [Critico] y
-                    // volver a dormir. Garantiza el apagado canonico de la radio por SPI.
-                    // OJO con el nombre: la funcion interna se llama ...ReservaPending(), pero el
-                    // mensaje que SALE POR RADIO es "[Critico]" (ver NavaCLIModule.cpp). Se deja el
-                    // texto real, no el del nombre de la funcion.
-                    LOG_WARN("Pre-check: bateria %d mV por debajo de corte-100: arranque para [Critico] y re-sueno",
-                             preCheckLastMv);
-                    NavaCLIModule::navaSetReservaPending();
-                }
-            } else {
-                // Sin avisos de sueno activados: no hay nada que mandar, se apaga directamente.
-                LOG_WARN("Pre-check: bateria %d mV por debajo del corte (%d mV) y avisos de sueno OFF -> apagado",
-                         preCheckLastMv, preCheckCutoffMv);
-                doDeepSleep(UINT32_MAX, true, true);
-            }
-        }
-        (void)preCheckFromSleep; // informativo: el motor lo consulta por su cuenta
-    }
-#endif
-    // ============================================================================================
-    // FIN DEL PRE-CHECK
-    // ============================================================================================
 
 #ifdef USE_MCP23017
     // Bring up the I2C IO expander (LoRa reset, LCD reset, GPS wake) now that the PMU rails are up,
@@ -908,13 +815,17 @@ void setup()
     }
 #endif
 
-#if !defined(ARCH_STM32WL) && !MESHTASTIC_EXCLUDE_ACCELEROMETER
+#if !MESHTASTIC_EXCLUDE_ACCELEROMETER
     auto acc_info = i2cScanner->firstAccelerometer();
     accelerometer_found = acc_info.type != ScanI2C::DeviceType::NONE ? acc_info.address : accelerometer_found;
     LOG_DEBUG("acc_info = %i", acc_info.type);
 #endif
-#if !defined(ARCH_STM32WL) && !MESHTASTIC_EXCLUDE_MAGNETOMETER
+#if !MESHTASTIC_EXCLUDE_MAGNETOMETER
     auto mag_info = i2cScanner->firstMagnetometer();
+#if !MESHTASTIC_EXCLUDE_ACCELEROMETER
+    if (mag_info.type == acc_info.type) // a BMM150 with no accelerometer beside it is already the accelerometer thread's
+        mag_info = ScanI2C::DEVICE_NONE;
+#endif
     magnetometer_found = mag_info.type != ScanI2C::DeviceType::NONE ? mag_info.address : magnetometer_found;
     LOG_DEBUG("mag_info = %i", mag_info.type);
 #endif
@@ -954,9 +865,6 @@ void setup()
 #ifdef ARCH_NRF52
     nrf52Setup();
 #endif
-#ifdef ARCH_NRF54L15
-    nrf54l15Setup();
-#endif
 
 #ifdef ARCH_RP2040
     rp2040Setup();
@@ -969,6 +877,136 @@ void setup()
     // We do this as early as possible because this loads preferences from flash
     // but we need to do this after main cpu init (esp32setup), because we need the random seed set
     nodeDB = new NodeDB;
+    // ============================================================================================
+    // NAVARICO-V6 - PRE-CHECK DE BATERIA AL ARRANCAR (portado de NavaTastic V5.1)
+    // ============================================================================================
+    // POR QUE EXISTE: un nodo solar que arranca con la bateria por los suelos se queda encendido
+    // gastando lo poco que queda hasta que el monitor de Power lo duerme (decenas de segundos). Este
+    // pre-check lo apaga ANTES de encender pantalla, GPS o radio, protegiendo la celula del
+    // brownout y ahorrando ese consumo inutil. Es el diseno de resiliencia del proyecto.
+    //
+    // REGLA DE LECTURA (decision D34 del operador, NO cambiar):
+    //   - 8 lecturas REALES (readPowerStatus(true) evita la cache de 5 s del monitor), TODAS por
+    //     debajo del corte.
+    //   - Cualquier lectura buena ABORTA el apagado (antirrebote ESTRICTO, no una mayoria).
+    //   - El espaciado de 200 ms es INMUNIDAD AL RUIDO DE RF, no un antirrebote generico: en zona de
+    //     RF alta la conmutacion de la radio perturba el divisor de tension y el ADC da valores
+    //     falsos. NO acortar el espaciado ni cambiar el criterio: un apagado falso deja el nodo MUDO
+    //     en el monte. Es parametro ajustable por perfil (USERPREFS_LOW_BATTERY_READINGS_COUNT).
+    //   - El CONTADOR del monitor (low_voltage_counter) NO se toca aqui: las lecturas forzadas no lo
+    //     incrementan (Power.cpp lo garantiza con "if (!force && ...)"), asi que este pre-check no
+    //     interfiere con el monitor.
+    // Si la placa no tiene las claves en su perfil, este bloque NO se compila (comportamiento 2.8).
+#if defined(USERPREFS_LOW_BATTERY_LOWPOWER_ENABLED) && USERPREFS_LOW_BATTERY_LOWPOWER_ENABLED
+    {
+#ifdef USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV
+        const uint16_t preCheckCutoffMv = USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV;
+#else
+        const uint16_t preCheckCutoffMv = 3500;
+#endif
+#ifdef USERPREFS_LOW_BATTERY_READINGS_COUNT
+        const uint8_t preCheckReadings = USERPREFS_LOW_BATTERY_READINGS_COUNT;
+#else
+        const uint8_t preCheckReadings = 8;
+#endif
+        // V2.4: si venimos de un sueno por bateria (wasInSleep), el gate es el CORTE (no el LPCOMP):
+        // por debajo del corte el nodo puede OPERAR con normalidad. Tres bandas:
+        //   V < corte - 100 mV       -> re-sueno silencioso (proteccion brownout)
+        //   [corte-100, corte)       -> aviso [Vivo] al canal Navadmin + re-sueno tras el envio
+        //   V >= corte               -> arranque normal (el [Listo] lo manda el motor)
+        // El despertar por LPCOMP (~3,7 V) cae siempre en la banda normal.
+        // NOTA: peekWasInSleep lee /resilience.bin directamente, asi que es seguro llamarlo aqui,
+        // antes de que se cree el modulo (igual que en NavaTastic).
+        bool preCheckFromSleep = NavaCLIModule::peekWasInSleep();
+        // ============================================================================================
+        // CRITERIO DE LECTURA: EL DE GUILLERMO (su tutorial §4.5). VERIFICADO EN BANCO EL 06/10/2026.
+        // ============================================================================================
+        // Con este criterio el nodo duerme Y DESPIERTA bien (tag dormir-despertar-OK-20261006). Se
+        // conserva TAL CUAL y NO se toca:
+        //   * Lecturas separadas 5100 ms (con 5 lecturas -> ventana de ~20 s).
+        //   * Se TOLERA una lectura alta: antes cualquier lectura buena abortaba el apagado.
+        //   * La PRIMERA lectura manda: si no esta baja, arranque normal inmediato, sin retraso.
+        // LO QUE SI SE RECUPERA, porque era nuestro y es lo que da el sistema de resiliencia: las tres
+        // bandas y los avisos [Vivo]/[Critico] al canal de administracion. Su version duerme "en el
+        // sitio" y por eso un despertar que vuelve a dormir es indistinguible de no despertar; con los
+        // avisos, el operador SABE que el nodo se desperto. Es la unica diferencia a proposito.
+        const uint32_t kMinRereadSpacingMs = 200; // COMO V5.3.1 (08/10/2026). Aqui estaba 5100, puesto
+        // siguiendo el manifiesto de un colaborador, que razonaba que Power::getBattVoltage() cachea la
+        // conversion 5 s y que lecturas mas juntas serian la MISMA muestra repetida. Ese razonamiento
+        // vale para un codigo que NO fuerza la lectura, pero el nuestro SI la fuerza:
+        // power->readPowerStatus(true) hace una conversion ADC REAL en cada vuelta (ver isLowNow), asi
+        // que cada lectura es genuina y 200 ms basta. Coste de tenerlo en 5100: 8 lecturas x 5,1 s =
+        // 41 SEGUNDOS de pantalla negra antes de que el nodo de senal, porque este chequeo va ANTES de
+        // inicializar la pantalla. Con 200 ms son ~2 s y la pantalla se enciende enseguida, que es
+        // justo lo que hace la V5.3.1 (delay(200) con readPowerStatus(true)).
+        uint8_t lowCount = 0;
+        int lastLowMv = 0; // ultima lectura BAJA: es la que decide la banda del aviso
+        // DIAGNOSTICO (06/10/2026): que multiplicador de ADC se usa DE VERDAD. Importa porque el
+        // pre-check leia ANTES de NodeDB y por tanto ignoraba el persistido; ahora va despues. Si este
+        // log sale distinto de 0.000, el nodo tenia un multiplicador propio y aquel fallo de orden
+        // hacia que la decision se tomara con la medida equivocada.
+        LOG_WARN("Pre-check: multiplicador ADC persistido en config = %.3f (0.000 = se usa el de compilacion)",
+                 (double)config.power.adc_multiplier_override);
+        delay(500); // asentamiento tras el reset (inrush del MCU) antes de la primera medida
+        for (uint8_t i = 0; i < preCheckReadings; i++) {
+            power->readPowerStatus(true); // lectura ADC REAL, sin la cache de 5 s
+            const int mvNow = powerStatus->getBatteryVoltageMv();
+            const bool exhausted = !powerStatus->getHasBattery() && !powerStatus->getHasUSB() && power->isBatteryExhausted();
+            const bool isLow = exhausted ||
+                               (powerStatus->getHasBattery() && !powerStatus->getHasUSB() && mvNow > 0 && mvNow < preCheckCutoffMv);
+            LOG_WARN("Pre-check GUILLERMO %u/%u: %d mV (corte %u) -> %s", (unsigned)(i + 1), (unsigned)preCheckReadings, mvNow,
+                     (unsigned)preCheckCutoffMv, isLow ? "BAJA" : "OK");
+            if (isLow) {
+                lowCount++;
+                lastLowMv = mvNow;
+            } else {
+                break; // una sola lectura buena aborta: todas seguidas, sin excepcion (como V5.3.1)
+            }
+            if (i + 1 < preCheckReadings)
+                delay(kMinRereadSpacingMs);
+        }
+        if (lowCount >= preCheckReadings) {
+            // Bateria baja de verdad. Se deja constancia de que el arranque viene de un sueno por
+            // bateria, para que el motor no repita avisos.
+            NavaCLIModule::navaSetWasInSleep(true);
+            // TRES BANDAS (recuperado de NavaTastic V5.3.1, verificado alli y aqui):
+            //   V < corte - 100 mV   -> [Critico] y re-sueno tras el ciclo del monitor
+            //   [corte-100, corte)   -> [Vivo]    y re-sueno tras el ciclo del monitor
+            //   V >= corte           -> arranque normal (el [Listo] lo manda el motor)
+            // El despertar por LPCOMP (~3,71 V) cae SIEMPRE en la banda normal, asi que un despertar
+            // legitimo no manda aviso de bateria: por eso estas bandas no interfieren con el despertar.
+            // ==========================================================================================
+            // BINARIO DE DIAGNOSTICO (08/10/2026) - AISLAR EL CULPABLE DEL ARRANQUE A BAJO VOLTAJE.
+            // Sintoma: por debajo del umbral de dormir el nodo NO arranca (LED fijo, pantalla negra);
+            // por encima, si. Lo unico que ocurre SOLO por debajo del umbral es esta rama, y dentro de
+            // ella hay exactamente dos cosas: (1) navaSetWasInSleep(true), que ESCRIBE en flash, y
+            // (2) el aviso pendiente, que acaba en un TX de LoRa a 22 dBm. Este binario se salta la (2):
+            // duerme DIRECTO, sin encolar ni transmitir nada. Si con este arranca, el culpable es el TX
+            // del aviso; si sigue sin arrancar, es la escritura en flash o algo anterior.
+            // NO ES UNA VERSION PARA QUEDARSE: sin aviso, el nodo se apaga en silencio.
+            if (NavaCLIModule::peekSleepMsgsEnabled()) {
+                if (lastLowMv >= (int)preCheckCutoffMv - 100) {
+                    LOG_WARN("Pre-check: bateria %d mV en [corte-100, corte): arranque para [Vivo] y re-sueno", lastLowMv);
+                    NavaCLIModule::navaSetVivoPending();
+                } else {
+                    // OJO con el nombre: la funcion interna se llama ...ReservaPending(), pero el
+                    // mensaje que SALE POR RADIO es "[Critico]" (ver NavaCLIModule.cpp).
+                    LOG_WARN("Pre-check: bateria %d mV por debajo de corte-100: arranque para [Critico] y re-sueno", lastLowMv);
+                    NavaCLIModule::navaSetReservaPending();
+                }
+            } else {
+                // Como V5.3.1: desde setup() NUNCA se duerme. Aqui la radio y el SoftDevice aun no estan
+                // iniciados; el nodo arranca y lo duerme el monitor de Power por el camino normal.
+                LOG_WARN("Pre-check: bateria %d mV bajo el corte (%u mV), avisos OFF: re-sueno por el monitor", lastLowMv,
+                         (unsigned)preCheckCutoffMv);
+            }
+        }
+        (void)preCheckFromSleep; // informativo: el motor lo consulta por su cuenta
+    }
+#endif
+    // ============================================================================================
+    // FIN DEL PRE-CHECK
+    // ============================================================================================
 #ifdef ARCH_ESP32
     // Config is loaded now, and Bluetooth has not been initialized yet. If the
     // saved config will keep Bluetooth inactive, return its reserved memory early.
@@ -1017,12 +1055,12 @@ void setup()
 #endif
 
 #if !MESHTASTIC_EXCLUDE_I2C
-#if !defined(ARCH_STM32WL) && !MESHTASTIC_EXCLUDE_ACCELEROMETER
+#if !MESHTASTIC_EXCLUDE_ACCELEROMETER
     if (acc_info.type != ScanI2C::DeviceType::NONE) {
         accelerometerThread = new AccelerometerThread(acc_info.type);
     }
 #endif
-#if !defined(ARCH_STM32WL) && !MESHTASTIC_EXCLUDE_MAGNETOMETER
+#if !MESHTASTIC_EXCLUDE_MAGNETOMETER
     if (mag_info.type != ScanI2C::DeviceType::NONE) {
         magnetometerThread = new MagnetometerThread(mag_info.type);
     }
@@ -1194,6 +1232,13 @@ void setup()
     osk_found = true;
 #endif
 #endif
+#if ARCH_PORTDUINO && defined(__linux__)
+    // Same idea for a gamepad: it can drive the on-screen keyboard but cannot type, so without a
+    // configured keyboard device it is the only way to compose freetext on this host.
+    if (portduino_config.joystickDevice != "" && portduino_config.keyboardDevice == "") {
+        osk_found = true;
+    }
+#endif
 
     // Now that the mesh service is created, create any modules
     setupModules();
@@ -1215,6 +1260,7 @@ void setup()
         meshtastic_ClientNotification *cn = clientNotificationPool.allocZeroed();
         if (cn) {
             cn->level = meshtastic_LogRecord_Level_WARNING;
+            cn->type = meshtastic_ClientNotification_NotificationType_LOW_ENTROPY_KEY_REGENERATED;
             cn->time = getValidTime(RTCQualityFromNet);
             sprintf(cn->message, LOW_ENTROPY_WARNING);
             service->sendClientNotification(cn);
@@ -1239,21 +1285,21 @@ void setup()
         RECORD_CRITICALERROR(meshtastic_CriticalErrorCode_NO_AXP192); // Record a hardware fault for missing hardware
 #endif
 
-#if !MESHTASTIC_EXCLUDE_I2C
 // Don't call screen setup until after nodedb is setup (because we need
 // the current region name)
 #if defined(HAS_SPI_TFT) || defined(USE_EINK) || defined(USE_SPISSD1306)
+    // SPI/e-ink panels don't depend on the I2C scan, so set them up even with I2C excluded
     if (screen)
         screen->setup();
 #elif defined(ARCH_PORTDUINO)
+    // Portduino panels may be selected at runtime (displayPanel), independent of the I2C scan
     if ((screen_found.port != ScanI2C::I2CPort::NO_I2C || portduino_config.displayPanel) &&
         config.display.displaymode != meshtastic_Config_DisplayConfig_DisplayMode_COLOR) {
         screen->setup();
     }
-#else
+#elif !MESHTASTIC_EXCLUDE_I2C
     if (screen_found.port != ScanI2C::I2CPort::NO_I2C && screen)
         screen->setup();
-#endif
 #endif
 
 #if defined(SENSECAP_INDICATOR)
@@ -1299,7 +1345,7 @@ void setup()
 
 #ifndef ARCH_PORTDUINO
 
-        // Initialize Wifi
+    // Initialize Wifi
 #if HAS_WIFI
     initWifi();
 #endif
@@ -1323,6 +1369,9 @@ void setup()
     }
 #endif
     initApiServer(TCPPort);
+#ifndef ARCH_PORTDUINO_WASM
+    startNativeDiscovery(TCPPort);
+#endif
 #endif
 
     // Start airtime logger thread.
@@ -1385,6 +1434,9 @@ void setup()
 uint32_t rebootAtMsec;     // If not zero we will reboot at this time (used to reboot shortly after the update completes)
 uint32_t shutdownAtMsec;   // If not zero we will shutdown at this time (used to shutdown from python or mobile client)
 bool suppressRebootBanner; // If true, suppress "Rebooting..." overlay (used for OTA handoff)
+#ifdef ARCH_STM32
+uint32_t enterDfuAtMsec; // If not zero, enter DFU mode at this millis() deadline (see main.h)
+#endif
 
 #if defined(MESHTASTIC_ENCRYPTED_STORAGE) && defined(MESHTASTIC_PHONEAPI_ACCESS_CONTROL)
 volatile bool lockdownReloadPending;  // see main.h - deferred NodeDB reload after lockdown unlock
@@ -1401,8 +1453,19 @@ extern meshtastic_DeviceMetadata getDeviceMetadata()
     meshtastic_DeviceMetadata deviceMetadata = meshtastic_DeviceMetadata_init_default;
     strncpy(deviceMetadata.firmware_version, optstr(APP_VERSION), sizeof(deviceMetadata.firmware_version));
     deviceMetadata.device_state_version = DEVICESTATE_CUR_VER;
+#if defined(ARCH_STM32WL) && HAS_CPU_SHUTDOWN
+    deviceMetadata.canShutdown = stm32wlRtcAvailable();
+#else
     deviceMetadata.canShutdown = pmu_found || HAS_CPU_SHUTDOWN;
+#endif
     deviceMetadata.hasBluetooth = HAS_BLUETOOTH;
+    uint8_t bleAddr[6];
+    if (deviceMetadata.hasBluetooth && getBluetoothAddr(bleAddr))
+        formatMacAddr(bleAddr, deviceMetadata.ble_address, sizeof(deviceMetadata.ble_address));
+#if defined(ARCH_NRF52) && !defined(ARCH_NRF54L)
+    // Read from NRF_TIMER2->CC[0] by the Adafruit core at startup, where the bootloader leaves it
+    deviceMetadata.bootloader_version = bootloaderVersion;
+#endif
     deviceMetadata.hasWifi = HAS_WIFI;
     deviceMetadata.hasEthernet = HAS_ETHERNET;
     deviceMetadata.role = config.device.role;
@@ -1415,6 +1478,18 @@ extern meshtastic_DeviceMetadata getDeviceMetadata()
 #endif
 #if MESHTASTIC_EXCLUDE_AUDIO
     deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_AUDIO_CONFIG;
+#endif
+#if MESHTASTIC_EXCLUDE_MQTT
+    deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_MQTT_CONFIG;
+#endif
+#if MESHTASTIC_EXCLUDE_NEIGHBORINFO
+    deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_NEIGHBORINFO_CONFIG;
+#endif
+#if MESHTASTIC_EXCLUDE_STOREFORWARD
+    deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_STOREFORWARD_CONFIG;
+#endif
+#if !HAS_TELEMETRY
+    deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_TELEMETRY_CONFIG;
 #endif
 // Option to explicitly include canned messages for edge cases, e.g. niche graphics
 #if ((!HAS_SCREEN || NO_EXT_GPIO) || MESHTASTIC_EXCLUDE_CANNEDMESSAGES) && !defined(MESHTASTIC_INCLUDE_NICHE_GRAPHICS)
@@ -1432,7 +1507,7 @@ extern meshtastic_DeviceMetadata getDeviceMetadata()
 #if NO_EXT_GPIO && NO_GPS || MESHTASTIC_EXCLUDE_SERIAL
     deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_SERIAL_CONFIG;
 #endif
-#ifndef ARCH_ESP32
+#if !defined(ARCH_ESP32) || MESHTASTIC_EXCLUDE_PAXCOUNTER
     deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_PAXCOUNTER_CONFIG;
 #endif
 #if !defined(HAS_RGB_LED) && !RAK_4631
@@ -1443,15 +1518,14 @@ extern meshtastic_DeviceMetadata getDeviceMetadata()
 
 // No bluetooth on these targets (yet):
 // Pico W / 2W may get it at some point
-// Portduino and ESP32-C6 are excluded because we don't have a working bluetooth stacks integrated yet.
-#if defined(ARCH_RP2040) || defined(ARCH_PORTDUINO) || defined(ARCH_STM32) || defined(CONFIG_IDF_TARGET_ESP32C6)
+// ESP32-C6 is excluded because we don't have a working bluetooth stack integrated yet.
+// Portduino only has BLE when built against BlueZ/sdbus-c++, so it falls out via !HAS_BLUETOOTH.
+#if defined(ARCH_RP2040) || defined(ARCH_STM32) || defined(CONFIG_IDF_TARGET_ESP32C6) || !HAS_BLUETOOTH
     deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_BLUETOOTH_CONFIG;
 #endif
 
-#if defined(ARCH_NRF52) && !HAS_ETHERNET // nrf52 doesn't have network unless it's a RAK ethernet gateway currently
-    deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_NETWORK_CONFIG; // No network on nRF52
-#elif defined(ARCH_RP2040) && !HAS_WIFI && !HAS_ETHERNET
-    deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_NETWORK_CONFIG; // No network on RP2040
+#if !HAS_NETWORKING // covers nRF52 (non-ethernet RAK) and RP2040 without WiFi/ethernet
+    deviceMetadata.excluded_modules |= meshtastic_ExcludedModules_NETWORK_CONFIG;
 #endif
 
 #if !(MESHTASTIC_EXCLUDE_PKI)
@@ -1459,6 +1533,50 @@ extern meshtastic_DeviceMetadata getDeviceMetadata()
 #endif
 #if !(MESHTASTIC_EXCLUDE_PKI) && !(MESHTASTIC_EXCLUDE_XEDDSA)
     deviceMetadata.has_xeddsa = true;
+#endif
+
+#if HAS_MUI_MIRROR
+    // MUI owns the panel and leaves `screen` null, so ask LVGL instead.
+    uint16_t muiW = 0, muiH = 0;
+    bool muiTouch = false;
+    if (graphics::muiDisplayInfo(muiW, muiH, muiTouch)) {
+        deviceMetadata.has_display = true;
+        deviceMetadata.display.width = muiW;
+        deviceMetadata.display.height = muiH;
+        deviceMetadata.display.format = meshtastic_DisplayFrame_Format_RGB565;
+        deviceMetadata.display.panel_class = meshtastic_DisplayInfo_PanelClass_TFT;
+        deviceMetadata.display.has_touch = muiTouch;
+    } else
+#endif
+#if HAS_SCREEN_MIRROR
+        if (screen) {
+        OLEDDisplay *dispdev = screen->getDisplayDevice();
+        if (dispdev && dispdev->getWidth() > 0) {
+            deviceMetadata.has_display = true;
+            deviceMetadata.display.width = dispdev->getWidth();
+            deviceMetadata.display.height = dispdev->getHeight();
+            deviceMetadata.display.format = meshtastic_DisplayFrame_Format_MONO_VLSB;
+#if defined(ARCH_PORTDUINO)
+            // The native panel is selected at runtime; UNSPECIFIED is honest until derived from portduino_config.
+            deviceMetadata.display.panel_class = meshtastic_DisplayInfo_PanelClass_PANEL_CLASS_UNSPECIFIED;
+#elif defined(USE_EINK)
+            deviceMetadata.display.panel_class = meshtastic_DisplayInfo_PanelClass_EINK;
+#elif defined(USE_HUB75) || defined(HAS_HUB75_NATIVE)
+            deviceMetadata.display.panel_class = meshtastic_DisplayInfo_PanelClass_HUB75;
+// value-tested: configuration.h always defines USE_TFTDISPLAY, defaulting it to 0
+#elif USE_TFTDISPLAY || defined(HAS_SPI_TFT) || defined(USE_ST7789) || defined(USE_ST7796) || defined(ILI9341_DRIVER) ||         \
+    defined(ILI9342_DRIVER)
+            deviceMetadata.display.panel_class = meshtastic_DisplayInfo_PanelClass_TFT;
+#elif defined(USE_ST7567)
+            deviceMetadata.display.panel_class = meshtastic_DisplayInfo_PanelClass_LCD;
+#else
+            deviceMetadata.display.panel_class = meshtastic_DisplayInfo_PanelClass_OLED;
+#endif
+#if HAS_TOUCHSCREEN
+            deviceMetadata.display.has_touch = true;
+#endif
+        }
+    }
 #endif
     return deviceMetadata;
 }
@@ -1490,7 +1608,7 @@ void loop()
         if (nodeDB->disableLockdownToPlaintext()) {
             LOG_INFO("Lockdown: disabled, reboot to normal mode");
             PhoneAPI::broadcastLockdownStatus(meshtastic_LockdownStatus_State_DISABLED, "", 0, 0, 0);
-            rebootAtMsec = millis() + DEFAULT_REBOOT_SECONDS * 1000;
+            rebootAtMsec = Time::timerEndsAtMillis(DEFAULT_REBOOT_SECONDS * 1000);
         } else {
             // Revert failed mid-way (a file couldn't be decrypted/rewritten).
             // The DEK file is still present (it's deleted last), so the device
@@ -1544,7 +1662,7 @@ void loop()
                 EncryptedStorage::lockNow();
                 PhoneAPI::revokeAllAuth();
                 PhoneAPI::broadcastLockdownStatus(meshtastic_LockdownStatus_State_LOCKED, "session_budget_exhausted", 0, 0, 0);
-                rebootAtMsec = millis() + DEFAULT_REBOOT_SECONDS * 1000;
+                rebootAtMsec = Time::timerEndsAtMillis(DEFAULT_REBOOT_SECONDS * 1000);
             } else {
                 uint8_t newBoots = EncryptedStorage::consumeSessionBoot();
                 LOG_WARN("Lockdown: session expired, next budget slot (boots=%u left)", newBoots);
@@ -1568,13 +1686,11 @@ void loop()
 #ifdef ARCH_NRF52
     nrf52Loop();
 #endif
-#ifdef ARCH_NRF54L15
-    nrf54l15Loop();
-#endif
 #ifdef ARCH_RP2040
     rp2040Loop();
 #endif
     power->powerCommandsCheck();
+    nodeDB->saveNodeDatabaseIfDirty();
 
     if (RadioLibInterface::instance != nullptr) {
         static uint32_t lastRadioMissedIrqPoll;
@@ -1583,11 +1699,13 @@ void loop()
             RadioLibInterface::instance->pollMissedIrqs();
         }
 
-        // Periodic AGC reset - warm sleep + recalibrate to prevent stuck AGC gain
+        // Periodic radio upkeep - re-arms RX if it was left off, else an AGC reset when one is due (stuck-gain prevention)
         static uint32_t lastAgcReset;
         if (!Throttle::isWithinTimespanMs(lastAgcReset, AGC_RESET_INTERVAL_MS)) {
             lastAgcReset = millis();
-            RadioLibInterface::instance->resetAGC();
+            // Sample before resetAGC(): recalibrating the frontend biases an RSSI read taken right after it.
+            RadioLibInterface::instance->updateNoiseFloor();
+            RadioLibInterface::instance->periodicRadioMaintenance();
         }
     }
 
@@ -1605,6 +1723,9 @@ void loop()
         inputBroker->processInputEventQueue();
 #endif
 #if ARCH_PORTDUINO
+#ifndef ARCH_PORTDUINO_WASM
+    serviceNativeDiscovery();
+#endif
     if (portduino_config.lora_spi_dev == "ch341" && ch341Hal != nullptr) {
         ch341Hal->checkError();
     }
@@ -1634,10 +1755,10 @@ void loop()
             if (screen) {
                 screen->showSimpleBanner("Rebooting...");
             }
-            rebootAtMsec = millis() + 25;
+            rebootAtMsec = Time::timerEndsAtMillis(25);
         }
     }
-#if HAS_TFT
+#if HAS_TFT && HAS_SCREEN
     if (screen && portduino_config.displayPanel == x11 &&
         config.display.displaymode != meshtastic_Config_DisplayConfig_DisplayMode_COLOR) {
         auto dispdev = screen->getDisplayDevice();

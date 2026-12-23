@@ -19,6 +19,7 @@
 */
 
 #include "variant.h"
+#include "Arduino.h" // delayMicroseconds()
 #include "nrf.h"
 #include "wiring_constants.h"
 #include "wiring_digital.h"
@@ -30,16 +31,32 @@ const uint32_t g_ADigitalPinMap[] = {
     // P1
     32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47};
 
+// RAIL DE 3,3 V (PIN_3V3_EN, P0.13): SE CORTA AL DORMIR. NO QUITAR PARA AHORRAR CORRIENTE.
+// Resumen de las pruebas de banco del operador en la Faketec con la serie 2.8:
+//   rail CORTADO dormido   -> 19cccc8, 7bbc48b, 8bcdfa8, G5 : duermen y despiertan.
+//   rail ENCENDIDO dormido -> d44ccf8, 926a9f9, 378b98e, 98da162, G16, G17 : no despiertan o arrancan mal.
+//   excepcion: 3c920b3 (rail encendido) desperto UNA vez a 3,83 V con 0,08 mA; pruebas posteriores no lo repitieron.
+// La V5.3.1 (2.7.26) despierta sin cortarlo; por que la 2.8 lo necesita NO esta demostrado. Cuesta ~1 mA
+// dormido. 8d57ec7 lo quito para llegar a 0,08 mA y el despertar volvio a fallar.
+// NAVA_RAIL_ENCENDIDO (solo ensayo): lo deja encendido y a cambio lo apaga un momento en cada arranque.
 void initVariant()
 {
-    // 3V3 Power Rail
     pinMode(PIN_3V3_EN, OUTPUT);
+#ifdef NAVA_RAIL_ENCENDIDO
+    digitalWrite(PIN_3V3_EN, LOW);
+    delayMicroseconds(200000); // espera activa: aqui el planificador aun no ha arrancado
+#endif
     digitalWrite(PIN_3V3_EN, HIGH);
 }
 
 void variant_shutdown()
 {
-    nrf_gpio_cfg_input(BUTTON_PIN, NRF_GPIO_PIN_PULLUP); // Enable internal pull-up on the button pin
-    nrf_gpio_pin_sense_t sense = NRF_GPIO_PIN_SENSE_LOW; // Configure SENSE signal on low edge
-    nrf_gpio_cfg_sense_set(BUTTON_PIN, sense);           // Apply SENSE to wake up the device from the deep sleep
+    // El boton tambien despierta (pull-up + SENSE por nivel bajo)
+    nrf_gpio_cfg_input(BUTTON_PIN, NRF_GPIO_PIN_PULLUP);
+    nrf_gpio_pin_sense_t sense = NRF_GPIO_PIN_SENSE_LOW;
+    nrf_gpio_cfg_sense_set(BUTTON_PIN, sense);
+
+#ifndef NAVA_RAIL_ENCENDIDO
+    digitalWrite(PIN_3V3_EN, LOW);
+#endif
 }

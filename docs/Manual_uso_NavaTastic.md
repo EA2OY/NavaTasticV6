@@ -1,5 +1,5 @@
 ---
-title: "Manual de Uso — NavaTastic V6"
+title: "Manual de Uso — NavaTastic V6.1"
 subtitle: "Desarrollo optimizado para infraestructura solar en ubicaciones de difícil acceso"
 author: "Modificación inicial por JBAU92 · Desarrollo continuado por EA2OY"
 date: "Septiembre 2026"
@@ -8,9 +8,9 @@ toc: true
 toc-title: "Índice"
 ---
 
-# Manual de Uso — NavaTastic V6
+# Manual de Uso — NavaTastic V6.1
 
-> **NavaTastic V6** va sobre **Meshtastic 2.8.0** (la V5.3.1 iba sobre 2.7.26). El manejo del nodo es el
+> **NavaTastic V6.1** va sobre **Meshtastic 2.8.3** (la V5.3.1 iba sobre 2.7.26). El manejo del nodo es el
 > mismo; esto es lo que cambia y conviene saber:
 >
 > - **Placas**: se añaden **Heltec V3** y **Heltec V4** (ESP32-S3) a las que ya había. En total **8 placas
@@ -64,7 +64,7 @@ Kit i2c+E22P**; en pruebas de campo en **Seed Solar P1, Heltec T114 y Heltec V3/
 ### Arquitecturas Soportadas
 
 **8 placas, 16 firmwares**: cada placa se compila en dos ramas (R1IG Clientes y R2IG Routers).
-Todas van sobre **Meshtastic 2.8.0**.
+Todas van sobre **Meshtastic 2.8.3**.
 
 | Variante | Hardware | Radio / Notas |
 | :--- | :--- | :--- |
@@ -140,7 +140,7 @@ El firmware soporta **4 químicas** configurables con `/nava set_chem` (solo DM)
 
 > El nivel de despertar (`set_vwake`) del LiFePO4 usa ~3.3V, alcanzable porque esta química carga hasta ~3.65V. Los niveles 1-4 del LPCOMP corresponden a ~2.1V, ~2.5V, ~3.7V y ~4.5V respectivamente. Ver `/nava help set_vwake`.
 
-> **⚠️ Compatibilidad de química por placa**: en **Seed Solar P1, Xiao Kit i2c, Xiao E22P y Heltec T114** la química **`lifepo4` está rechazada** (el comando responde `ERR: LIFEPO4 NO COMPATIBLE, UMBRAL LPCOMP FIJO`). Su LPCOMP es **fijo por hardware** y su umbral de despertar (~3.67V–4.04V) supera el voltaje máximo físico de una celda LiFePO4 (~3.65V): si se aceptara, un nodo apagado por batería baja **jamás despertaría por solar** (ladrillo remoto). En esas placas solo están disponibles `lipo`, `nimh` y `sodium`. En **Promicro fix y Faketec** (LPCOMP dinámico) las 4 químicas están disponibles y `lifepo4` despierta a ~3.3V.
+> **⚠️ Compatibilidad de química por placa**: en **Seed Solar P1, Xiao Kit i2c, Xiao E22P y Heltec T114** la química **`lifepo4` está rechazada** (el comando responde `ERR: LIFEPO4 NO COMPATIBLE, UMBRAL LPCOMP FIJO`). Su LPCOMP es **fijo por hardware** y su umbral de despertar (~3.67V–4.04V) supera el voltaje máximo físico de una celda LiFePO4 (~3.65V): si se aceptara, un nodo apagado por batería baja **jamás despertaría por solar** (ladrillo remoto). En esas placas solo están disponibles `lipo`, `nimh` y `sodium` (en la **Heltec T114** tampoco `sodium`: despierta a 4,04 V y el sodio lleno da 3,95 V). En **Promicro fix y Faketec** (LPCOMP dinámico) las 4 químicas están disponibles y `lifepo4` despierta a ~3.3V.
 
 ### ⚠️ Encendido inicial de un nodo solar
 
@@ -470,7 +470,7 @@ El **Botón del Pánico** permite a un administrador mover todos los repetidores
 # NavaTastic User Manual — V6 (English)
 
 > English translation of the Spanish manual above. **The Spanish original is the authoritative
-> version.** This is **NavaTastic V6**, built on **Meshtastic 2.8.0** (V5.3.1 was on 2.7.26).
+> version.** This is **NavaTastic V6.1**, built on **Meshtastic 2.8.3** (V5.3.1 was on 2.7.26).
 > The firmware is designed for autonomous, isolated **Meshtastic** network nodes; its
 > goal is hardware survival through critical energy drops or memory corruption, with **100%
 > remote** recovery — no physical intervention needed at the site.
@@ -499,7 +499,7 @@ OTA wireless updates), plus board-specific bootloaders with security patches to 
 Bluetooth transfers.
 
 **8 boards, 16 firmwares**: every board is built in two branches (R1IG Clients and R2IG Routers).
-All of them run **Meshtastic 2.8.0**.
+All of them run **Meshtastic 2.8.3**.
 
 | Variant | Hardware | Notes |
 | :--- | :--- | :--- |
@@ -591,7 +591,7 @@ else (channels, region, remote administration, battery protection) is preconfigu
 > Heltec T114** `lifepo4` is **rejected** (`ERR: LIFEPO4 NO COMPATIBLE, UMBRAL LPCOMP FIJO`):
 > their LPCOMP is hardware-fixed and its wake threshold (~3.67 V–4.04 V) exceeds the physical
 > maximum of a LiFePO4 cell (~3.65 V) — an accepted LiFePO4 node would **never wake on solar**
-> (remote brick). Only `lipo`, `nimh`, `sodium` there. On **Promicro fix and Faketec** (dynamic
+> (remote brick). Only `lipo`, `nimh`, `sodium` there (and no `sodium` on the Heltec T114, which wakes at 4.04 V). On **Promicro fix and Faketec** (dynamic
 > LPCOMP) all 4 chemistries are available; `lifepo4` wakes at ~3.3 V.
 
 ### ⚠️ Initial power-on of a solar node

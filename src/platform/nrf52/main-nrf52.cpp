@@ -1,5 +1,6 @@
 #include "UptimeClock.h"
 #include "configuration.h"
+#include "memGet.h"
 #include "mesh/Throttle.h"
 #include <Adafruit_TinyUSB.h>
 #include <Adafruit_nRFCrypto.h>
@@ -34,6 +35,7 @@ void setBleForceDisabled(bool on)
 #include <assert.h>
 #include <ble_gap.h>
 #include <memory.h>
+#include <nrf_sdm.h>
 #include <nrfx_wdt.c>
 #include <nrfx_wdt.h>
 #include <stdio.h>
@@ -48,7 +50,9 @@ void setBleForceDisabled(bool on)
 #include <power/PowerHAL.h>
 
 #include "Nrf52SaadcLock.h"
+#include "SPILock.h"
 #include "concurrency/LockGuard.h"
+#include "flash/flash_nrf5x.h"
 #include <hal/nrf_lpcomp.h>
 
 #ifdef BQ25703A_ADDR
@@ -59,6 +63,7 @@ void setBleForceDisabled(bool on)
 // (2.8 no tenia NINGUNA linea de nrf_rtc_*: el RTC se porta completo con su manejador de IRQ.)
 #include <hal/nrf_rtc.h> // nrf_rtc_*, NRF_RTC_TASK_*, RTC_CHANNEL_INT_MASK
 #include "sleep.h"       // notifyDeepSleep, cpuDeepSleep
+#include "platform/nrf52/softdevice/nrf_sdm.h" // sd_softdevice_disable() (manifiesto de un colaborador §4.3)
 #include "graphics/Screen.h" // screen->doDeepSleep() (el objeto `screen` lo declara este header)
 // Declaracion forward al estilo V5.3: variant_shutdown() se usa mas abajo en este fichero antes de su
 // declaracion weak (mas abajo aun), y cada placa pone la suya en su variant.cpp.
@@ -110,6 +115,14 @@ void timedSystemSleepSeconds(uint32_t seconds)
     //    SLEEP viaja por SPI. Sin esto la radio se queda en RX consumiendo ~10 mA.
     notifyDeepSleep.notifyObservers(NULL);
 
+    // 2. Apagar la PANTALLA aqui, tambien ANTES de cerrar los buses: su comando de dormir viaja por
+    //    I2C/SPI. Estaba MAS ABAJO, despues de Wire.end()/SPI.end(), asi que el comando no llegaba a
+    //    la OLED y se quedaba encendida con la ultima imagen toda la hibernacion (mismo fallo que en
+    //    cpuDeepSleep, donde ni siquiera se llamaba).
+    if (screen) {
+        screen->doDeepSleep();
+    }
+
 #ifdef HAS_WIRE
     Wire.end();
 #endif
@@ -128,11 +141,6 @@ void timedSystemSleepSeconds(uint32_t seconds)
     pinMode(RADIO_POWER_ENABLE_PIN, OUTPUT);
     digitalWrite(RADIO_POWER_ENABLE_PIN, LOW);
 #endif
-
-    // Apagar pantalla (10 uA en sueno profundo)
-    if (screen) {
-        screen->doDeepSleep();
-    }
 
     // Apagado especifico de la placa, igual que hace el cpuDeepSleep() de 2.8: cada variante puede
     // tener perifericos que consuman y solo ella sabe como dejarlos.
@@ -374,13 +382,75 @@ bool loopCanSleep()
     // return !(TinyUSBDevice.mounted() && !TinyUSBDevice.suspended());
 }
 
+// TinyUSB's flush only queues the next USB packet, so a reset straight after it drops the rest of the CDC FIFO.
+// Wait, bounded, for the FIFO to drain. Skipped where the USB task can't run (ISR, scheduler stopped).
+static void drainConsoleBeforeReset()
+{
+    Serial.flush();
+#ifdef USE_TINYUSB
+    // wio-sdk-wm1110 unflags USE_TINYUSB for its CH340, so the tud_cdc API is absent there.
+    if (__get_IPSR() != 0 || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING || !tud_cdc_connected())
+        return;
+    for (uint32_t waitedMs = 0; waitedMs < 250 && tud_cdc_write_available() < CFG_TUD_CDC_TX_BUFSIZE; waitedMs++) {
+        tud_cdc_write_flush();
+        delay(1);
+    }
+    // An empty FIFO means the last packet reached the endpoint buffer, not the host; it's collected on the next 1 ms frame
+    delay(20);
+#endif
+}
+
+// What file:line can't say: the task that asserted (the log's [thread] tag is the last OSThread to run), how close
+// its stack came to overflowing, and whether the heap was exhausted, fragmented or corrupt.
+static void logAssertContext()
+{
+    if (__get_IPSR() != 0) {
+        LOG_ERROR("assert context: exception %lu", (unsigned long)__get_IPSR());
+        return;
+    }
+    if (xTaskGetSchedulerState() != taskSCHEDULER_RUNNING)
+        return;
+    const char *task = pcTaskGetName(NULL);
+    const unsigned stackFree = uxTaskGetStackHighWaterMark(NULL) * sizeof(StackType_t);
+    // mallinfo() behind getFreeHeap() walks the same list unchecked, so only call it once the list checks out
+    if (!memGet.heapLooksIntact()) {
+        LOG_ERROR("assert context: task %s, stack free %u B, heap free list corrupt", task, stackFree);
+        return;
+    }
+    LOG_ERROR("assert context: task %s, stack free %u B, heap free %u, largest block %u", task, stackFree, memGet.getFreeHeap(),
+              memGet.getMaxAllocHeap());
+}
+
 // handle standard gcc assert failures
 void __attribute__((noreturn)) __assert_func(const char *file, int line, const char *func, const char *failedexpr)
 {
+    // An assert raised while logging this one (an allocation failing inside the log) resets rather than recursing;
+    // the drain neither logs nor allocates, so the lines already written still reach the host
+    static bool asserting = false;
+    if (asserting) {
+        drainConsoleBeforeReset();
+        NVIC_SystemReset();
+    }
+    asserting = true;
     LOG_ERROR("assert failed %s: %d, %s, test=%s", file, line, func, failedexpr);
-    // debugger_break(); FIXME doesn't work, possibly not for segger
+    logAssertContext();
+    drainConsoleBeforeReset();
+    // debugger_break(); FIXME doesn't work, possibly for segger
     // Reboot cpu
     NVIC_SystemReset();
+}
+
+// NAVARICO-V6 (30/09/2026): este bloque es de Meshtastic 2.8.1 y es el que da los ~7,4 KB de
+// margen de flash que hicieron posible el merge. VERIFICADO en NUESTRO arbol antes de adoptarlo:
+// CRYS_ECPKI_GetEcDomain solo lo llaman nRFCrypto_ECC_PrivateKey/PublicKey, y nosotros usamos
+// nRFCrypto para AES, RNG y hash, NUNCA para ECC (git grep: cero usos de nRFCrypto_ECC_*), asi que
+// la rama que devuelve nullptr es inalcanzable por diseno. Medido en el env de banco: -7.480 B.
+// Bluefruit LESC pairing only uses secp256r1. Replacing the cc310 lookup keeps the parameter
+// tables of its ten other curves (~7.4 KB) from being linked through ecDomainsFuncP.
+extern "C" const CRYS_ECPKI_Domain_t *SaSi_ECPKI_GetSecp256r1DomainP(void);
+extern "C" const CRYS_ECPKI_Domain_t *CRYS_ECPKI_GetEcDomain(CRYS_ECPKI_DomainID_t domainId)
+{
+    return domainId == CRYS_ECPKI_DomainID_secp256r1 ? SaSi_ECPKI_GetSecp256r1DomainP() : nullptr;
 }
 
 void getMacAddr(uint8_t *dmac)
@@ -392,6 +462,20 @@ void getMacAddr(uint8_t *dmac)
     dmac[2] = src[3];
     dmac[1] = src[4];
     dmac[0] = src[5] | 0xc0; // MSB high two bits get set elsewhere in the bluetooth stack
+}
+
+bool getBluetoothAddr(uint8_t *addr)
+{
+    uint8_t sdEnabled = 0;
+    ble_gap_addr_t gapAddr;
+    if (sd_softdevice_is_enabled(&sdEnabled) == NRF_SUCCESS && sdEnabled && sd_ble_gap_addr_get(&gapAddr) == NRF_SUCCESS) {
+        for (size_t i = 0; i < BLE_GAP_ADDR_LEN; i++)
+            addr[i] = gapAddr.addr[BLE_GAP_ADDR_LEN - 1 - i]; // the SoftDevice stores it least significant byte first
+        return true;
+    }
+    // SoftDevice not running: it would advertise on its default identity address, the FICR one getMacAddr() reads.
+    getMacAddr(addr);
+    return true;
 }
 
 bool getDeviceId(uint8_t *deviceId)
@@ -492,6 +576,7 @@ void preFSBegin()
     if (!(NRF_POWER->RESETREAS == 0 && NRF_POWER->GPREGRET == NRF52_MAGIC_LFS_IS_CORRUPT))
         return;
     NRF_POWER->GPREGRET = 0;
+    // unset-sentinel-ok: formatted_this_boot carries the armed state, so 0 is a legal stamp
     last_format_ms = Time::getMillis();
     formatted_this_boot = true;
     InternalFS.format();
@@ -543,6 +628,9 @@ extern "C" void lfs_assert(const char *reason)
     NVIC_SystemReset();
 }
 
+// Defined by the core's InternalFileSystem, completes a pending sd_flash_write()
+extern "C" void flash_nrf5x_event_cb(uint32_t event);
+
 void checkSDEvents()
 {
     if (useSoftDevice) {
@@ -551,6 +639,11 @@ void checkSDEvents()
             switch (evt) {
             case NRF_EVT_POWER_FAILURE_WARNING:
                 RECORD_CRITICALERROR(meshtastic_CriticalErrorCode_BROWNOUT);
+                break;
+            // Bluefruit's SoC task polls the same queue; an event taken here must still reach the flash driver
+            case NRF_EVT_FLASH_OPERATION_SUCCESS:
+            case NRF_EVT_FLASH_OPERATION_ERROR:
+                flash_nrf5x_event_cb(evt);
                 break;
 
             default:
@@ -610,6 +703,9 @@ void nrf52InitSemiHosting()
 
 void nrf52Setup()
 {
+#if GPS_PPS_DISCIPLINE
+    Time::startMicrosClock(); // RTC2: the PPS edge to 30.5 µs instead of 1 ms
+#endif
 #ifdef ADC_V
     pinMode(ADC_V, INPUT);
 #endif
@@ -630,6 +726,20 @@ void nrf52Setup()
     digitalWrite(RADIO_POWER_ENABLE_PIN, HIGH);
 #endif
 
+#ifdef BATTERY_LPCOMP_INPUT
+    // NAVARICO-V6 (27/09/2026): dejar el comparador LIMPIO al arrancar, como hace NavaTastic
+    // V5.3.1 al principio de su nrf52Setup(). Se para, se deshabilita, se limpian los latches de
+    // interrupcion y los cuatro de evento. Si el chip viene de un System OFF con el latch sucio,
+    // esto lo deja en un estado conocido antes de que el motor pueda volver a dormirlo.
+    NRF_LPCOMP->TASKS_STOP = 1;
+    NRF_LPCOMP->ENABLE = LPCOMP_ENABLE_ENABLE_Disabled;
+    NRF_LPCOMP->INTENCLR = 0xFFFFFFFF;
+    NRF_LPCOMP->EVENTS_READY = 0;
+    NRF_LPCOMP->EVENTS_DOWN = 0;
+    NRF_LPCOMP->EVENTS_UP = 0;
+    NRF_LPCOMP->EVENTS_CROSS = 0;
+#endif
+
     // The Adafruit core's init() (cores/nRF5/wiring.c) caches RESETREAS into a static and then
     // W1C-clears the hardware register before setup() ever runs, so a raw NRF_POWER->RESETREAS
     // read here is ALWAYS 0. Use the core's cached copy so this log line is actually meaningful
@@ -637,7 +747,7 @@ void nrf52Setup()
     uint32_t why = readResetReason();
     // per
     // https://infocenter.nordicsemi.com/index.jsp?topic=%2Fcom.nordic.infocenter.nrf52832.ps.v1.1%2Fpower.html
-    LOG_DEBUG("Reset reason: 0x%x", why);
+    LOG_INFO("Reset reason: 0x%x", why);
     // NAVARICO-V6 (portado de NavaTastic V5.1): se guarda para que el motor /nava pueda contarlo
     // como causa del reinicio en el aviso [Boot] (WDT / pin / software / lockup / LPCOMP / VBUS).
     rawResetReason = why;
@@ -674,7 +784,7 @@ void nrf52Setup()
     // NAVARICO-V6 (decision del operador, 15/09): RUN_SLEEP en vez de PAUSE_SLEEP_HALT. Con
     // PAUSE_SLEEP_HALT el contador se PAUSA mientras el nodo duerme, asi que un cuelgue ocurrido
     // durante el sueno no lo reiniciaba nadie (solo se recuperaba con el boton fisico). El motivo
-    // es el mismo que perseguia Guillermo: hay rutas que toman spiLock con xSemaphoreTake(...,
+    // es el mismo que perseguia un colaborador: hay rutas que toman spiLock con xSemaphoreTake(...,
     // portMAX_DELAY), SIN timeout, asi que si la radio se queda el candado el hilo de loop() se
     // bloquea para siempre.
     //
@@ -699,10 +809,21 @@ void nrf52Setup()
     assert(r == NRFX_SUCCESS);
 }
 
+// Waits out any flash write another task has in flight, drains the shared page cache, and keeps
+// both locks: the caller resets next, and a reset mid-program tears the page.
+void nrf52FlashQuiesce()
+{
+    spiLock->lock();
+    InternalFS._lockFS();
+    flash_nrf5x_flush();
+}
+
 void cpuDeepSleep(uint32_t msecToWake)
 {
     // FIXME, configure RTC or button press to wake us
     // FIXME, power down SPI, I2C, RAMs
+
+    // La pantalla y la radio las duerme doDeepSleep(), con los buses aun abiertos. No llamar aqui directo.
 #if HAS_WIRE
     Wire.end();
 #endif
@@ -713,8 +834,8 @@ void cpuDeepSleep(uint32_t msecToWake)
     if (Serial)       // Another check in case of disabled default serial, does nothing bad
         Serial.end(); // This may cause crashes as debug messages continue to flow.
 
-        // This causes troubles with waking up on nrf52 (on pro-micro in particular):
-        // we have no Serial1 in use on nrf52, check Serial and GPS modules.
+    // This causes troubles with waking up on nrf52 (on pro-micro in particular):
+    // we have no Serial1 in use on nrf52, check Serial and GPS modules.
 #ifdef PIN_SERIAL1_RX
     if (Serial1) // A straightforward solution to the wake from deepsleep problem
         Serial1.end();
@@ -733,6 +854,8 @@ void cpuDeepSleep(uint32_t msecToWake)
 #endif
     // Run shutdown code if specified in variant.cpp
     variant_shutdown();
+
+    nrf52FlashQuiesce();
 
     // Sleepy trackers or sensors can low power "sleep"
     // Don't enter this if we're sleeping portMAX_DELAY, since that's a shutdown event
@@ -758,48 +881,33 @@ void cpuDeepSleep(uint32_t msecToWake)
         // FIXME, use non-init RAM per
         // https://devzone.nordicsemi.com/f/nordic-q-a/48919/ram-retention-settings-with-softdevice-enabled
 
-        // NAVARICO-V6 (27/09/2026) -- FALTABA, y el nodo dormia pero NO DESPERTABA.
-        // En NavaTastic V5.3.1 estas dos cosas van AQUI, justo antes de configurar el LPCOMP, y
-        // estan probadas en campo: el apagado de la alimentacion de la radio y una espera de 3 s.
-        // En la V6 el bloque se habia quedado SOLO en la ruta del modo tormenta
-        // (timedSystemSleepSeconds), y la ruta de dormir por bateria baja / System OFF se quedo sin
-        // el. Sintoma exacto medido en banco: se duerme bien y al subir la tension NO despierta,
-        // con la MISMA placa y la MISMA prueba que en V5.3.1 si despierta.
-        // El orden importa y se copia tal cual del original: apagar la radio, dejar que la tension
-        // se asiente, y solo despues armar el comparador y entrar en System OFF.
+        // SECUENCIA DE NavaTastic V5.3.1, EN SU MISMO ORDEN (23/12/2026). No reordenar ni "optimizar".
+        // La radio ya esta dormida: doDeepSleep() la duerme por RadioLib con el SPI abierto, y el
+        // pre-check de arranque ya no duerme desde setup(), asi que aqui nunca llega sin iniciar.
 #ifdef RADIO_POWER_ENABLE_PIN
-        // Apagar el modulo de radio entero: ahorra ~40 mA durante todo el apagado.
         pinMode(RADIO_POWER_ENABLE_PIN, OUTPUT);
         digitalWrite(RADIO_POWER_ENABLE_PIN, LOW);
 #endif
 
-        // LINEA ROJA del proyecto: este delay(3000) es DISENO, no un descuido. Deja asentar la
-        // alimentacion tras cortar la radio antes de configurar el LPCOMP. NO se acorta ni se quita.
+        // LINEA ROJA del proyecto: deja asentar la tension antes de armar el LPCOMP. No se acorta.
         delay(3000);
 
 #ifdef BATTERY_LPCOMP_INPUT
-        // Only enable LPCOMP wake if the variant allows it
         if (variant_enableBatteryLpcompWake()) {
 #ifdef ADC_CTRL
-            // NAVARICO-V6: mantener el divisor de tension de la bateria activo durante el sueno,
-            // para que el comparador lea la tension dividida (sin esto la lectura no es valida).
+            // El comparador lee la tension dividida: el divisor sigue activo durante el sueno.
             pinMode(ADC_CTRL, OUTPUT);
             digitalWrite(ADC_CTRL, ADC_CTRL_ENABLED);
 #endif
-            // NAVARICO-V6: re-armado limpio (deshabilitar antes de configurar)
             NRF_LPCOMP->ENABLE = LPCOMP_ENABLE_ENABLE_Disabled;
-
             nrf_lpcomp_input_select(NRF_LPCOMP, BATTERY_LPCOMP_INPUT);
 
             nrf_lpcomp_config_t c;
-            // NAVARICO-V6: UMBRAL POR PLACA (getActiveLpcompThreshold) en vez del valor fijo del
-            // variant. Es el diseno de NavaTastic: cada placa tiene su divisor de tension real.
-            c.reference = (nrf_lpcomp_ref_t)getActiveLpcompThreshold();            c.detection = NRF_LPCOMP_DETECT_UP; // flank up
-            // NAVARICO-V6: histéresis ACTIVA (~50 mV) para evitar el traqueteo al cargar con solar.
+            c.reference = getActiveLpcompThreshold(); // el mismo umbral que anuncian los avisos (set_vwake)
+            c.detection = NRF_LPCOMP_DETECT_UP;
             c.hyst = NRF_LPCOMP_HYST_ENABLED;
             nrf_lpcomp_configure(NRF_LPCOMP, &c);
 
-            // NAVARICO-V6: limpiar EXPLICITAMENTE todos los latches de evento (despertares "calientes")
             NRF_LPCOMP->EVENTS_READY = 0;
             NRF_LPCOMP->EVENTS_DOWN = 0;
             NRF_LPCOMP->EVENTS_UP = 0;
@@ -808,15 +916,7 @@ void cpuDeepSleep(uint32_t msecToWake)
             NRF_LPCOMP->ENABLE = LPCOMP_ENABLE_ENABLE_Enabled;
             NRF_LPCOMP->TASKS_START = 1;
 
-            battery_adcEnable();
-
-            // NAVARICO-V6 (endurecimiento, portado de NavaTastic V5.1): espera ACOTADA en vez de un
-            // bucle infinito. El READY del LPCOMP tarda microsegundos en condiciones validas; si no
-            // llegara, NUNCA se entra en System OFF sin fuente de despertar (el nodo quedaria mudo
-            // en el monte): se reintenta el re-armado una vez y, si sigue sin estar listo, se
-            // reinicia solo. En el caso normal (READY inmediato) el comportamiento NO cambia.
-            // OJO: este bucle sin tope es el bug real de la 2.8 (auditoria A2); no copiar el
-            // bloque de docs/guia_integracion_navarrico.md, que lo tiene sin corregir.
+            // Espera acotada con un reintento: nunca se entra en System OFF sin fuente de despertar.
             bool lpcompReady = false;
             for (uint8_t intento = 0; intento < 2 && !lpcompReady; intento++) {
                 uint32_t t0 = micros();
@@ -837,11 +937,17 @@ void cpuDeepSleep(uint32_t msecToWake)
                 NVIC_SystemReset();
             }
 
-            // NAVARICO-V6: limpiar otra vez y asentar, para evitar despertares inmediatos
+            // Borra los transitorios del armado: solo debe despertar una subida real.
             NRF_LPCOMP->EVENTS_READY = 0;
             NRF_LPCOMP->EVENTS_UP = 0;
             delay(10);
         }
+#endif
+
+#ifdef PIN_LED1
+        // Los GPIO conservan su nivel en System OFF: un LED encendido gastaria todo el sueno.
+        pinMode(PIN_LED1, OUTPUT);
+        digitalWrite(PIN_LED1, LED_STATE_ON ? LOW : HIGH);
 #endif
 
         auto ok = sd_power_system_off();
@@ -869,6 +975,7 @@ void clearBonds()
 
 void enterDfuMode()
 {
+    nrf52FlashQuiesce();
 // SDK kit does not have native USB like almost all other NRF52 boards
 #ifdef NRF_USE_SERIAL_DFU
     enterSerialDfu();
@@ -882,7 +989,7 @@ void enterDfuMode()
 // OJO: esta funcion se define SIEMPRE en nRF52 porque el motor /nava la llama sin condicion; si el
 // despertar por LPCOMP estuviera desactivado en la placa, devuelve el valor por defecto (nivel 3,
 // umbral del Promicro) en vez de la constante del variant, que podria no existir.
-uint16_t navaGetLpcompWakeMv()
+uint16_t navaLpcompWakeMvFor(uint8_t level)
 {
 #ifdef BATTERY_LPCOMP_INPUT
 #if defined(SEEED_SOLAR_NODE) || defined(SEEED_XIAO_NRF52840_KIT)
@@ -891,7 +998,7 @@ uint16_t navaGetLpcompWakeMv()
     return 4040; // 2_8 real (~4.04V) con el divisor 100/490 de la T114
 #endif
 #endif
-    switch (currentWakeLevel) {
+    switch (level) {
     case 1:
         return 2060;
     case 2:
@@ -905,4 +1012,9 @@ uint16_t navaGetLpcompWakeMv()
     default:
         return 3710;
     }
+}
+
+uint16_t navaGetLpcompWakeMv()
+{
+    return navaLpcompWakeMvFor(currentWakeLevel);
 }

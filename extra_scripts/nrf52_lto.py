@@ -76,6 +76,11 @@ _PROJECT_VARIANTS = (
 )
 
 
+# NAVARICO: main-nrf52.cpp defines RTC2_IRQHandler (storm mode). Under LTO it resolved to the weak
+# Default_Handler in every 2.8 build, so the first storm wake hung until the watchdog reset.
+PROJECT_ISR = ("/src/platform/nrf52/main-nrf52.cpp",)
+
+
 def _is_board_variant(node, path):
     try:
         src = node.srcnode().get_abspath().replace("\\", "/")
@@ -133,7 +138,7 @@ def _no_lto(node):
             CCFLAGS=env["CCFLAGS"] + ["-fno-lto"],
             CPPPATH=env["CPPPATH"] + _extra_inc,
         )
-    if _is_board_variant(node, path):
+    if _is_board_variant(node, path) or path.endswith(PROJECT_ISR):
         # The board variant is a project source, not a framework object: it can #include
         # configuration.h/sleep.h, which need the -DAPP_VERSION... define and the generated-
         # protobuf include path (pb.h). Recompile it with projenv, which carries both.
@@ -168,6 +173,7 @@ _REQUIRED_STRONG = (
     "SWI2_EGU2_IRQHandler",  # SoftDevice BLE event (SD_EVT) -- advertising & connections
     "GPIOTE_IRQHandler",  # GPIO interrupts: radio DIO + buttons
     "RTC1_IRQHandler",  # FreeRTOS scheduler tick
+    "RTC2_IRQHandler",  # NAVARICO: storm hibernation timer
 )
 # Owned by the TinyUSB stack, so only required when the board builds with USB at all.
 # Boards without native USB wiring (e.g. wio-sdk-wm1110's CH340 UART) strip TinyUSB via
@@ -188,7 +194,7 @@ def _assert_isr_handlers_survived(source, target, env):
     import sys
 
     try:
-        # Resolve the ELF at build time; target[0] is the buildprog alias, not the file.
+        # Resolve the ELF at build time; target[0] is the guards alias, not the file.
         elf = env.subst("$BUILD_DIR/${PROGNAME}.elf")
         out = subprocess.check_output([_NM, elf], universal_newlines=True)
     except Exception as exc:  # tooling hiccup: warn loudly, don't wedge the build
@@ -326,8 +332,7 @@ def _assert_variant_survived(source, target, env):
     print("nrf52_lto: variant guard OK -- board variant kept out of LTO")
 
 
-# Attach to the phony "buildprog" alias, NOT the .elf file node: SCons can skip a post-action
-# on a file target during an incremental relink (observed), but the buildprog alias runs every
-# build -- so the guard fires on local incremental rebuilds and clean CI builds alike.
-env.AddPostAction("buildprog", _assert_isr_handlers_survived)
-env.AddPostAction("buildprog", _assert_variant_survived)
+# Run by extra_scripts/nrf52_postlink_guards.py on every build and before every upload.
+env.Append(
+    NRF52_POSTLINK_GUARDS=[_assert_isr_handlers_survived, _assert_variant_survived]
+)

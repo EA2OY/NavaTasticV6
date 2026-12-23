@@ -1,4 +1,5 @@
 #include "NavaCLIModule.h"
+#include "mesh/NavaRelay.h"
 #include "MeshService.h"
 #include "NodeDB.h"
 #include "PowerFSM.h"
@@ -46,10 +47,13 @@ extern float lastRxFrequencyError;
 // emite de verdad; la emision PERIODICA sigue dependiendo de la compuerta opt-in de 2.8.
 #define NAVA_POS_PRECISION_FORZADA 14
 #ifdef ARCH_NRF52
+#include <hal/nrf_lpcomp.h> // TEMPORAL-DIAG: solo para el enum del diagnostico de abajo
 extern uint32_t rawResetReason;
 extern void timedSystemSleepSeconds(uint32_t seconds);
 extern void setBleForceDisabled(bool on);
 extern uint16_t navaGetLpcompWakeMv(); // V2: tension teorica de despertar por LPCOMP (mV) segun placa/nivel
+extern uint16_t navaLpcompWakeMvFor(uint8_t level);
+extern nrf_lpcomp_ref_t getActiveLpcompThreshold(); // TEMPORAL-DIAG: solo para el diagnostico de abajo
 #else
 // Port ESP32 (29/08): stubs de plataforma nRF52. El storm queda deshabilitado en la rama
 // del comando; el LPCOMP no existe (el aviso [Sueño] muestra el umbral como 0) y el BLE
@@ -58,9 +62,38 @@ uint32_t rawResetReason = 0;
 void timedSystemSleepSeconds(uint32_t seconds) { (void)seconds; }
 void setBleForceDisabled(bool on) { (void)on; }
 uint16_t navaGetLpcompWakeMv() { return 0; }
+uint16_t navaLpcompWakeMvFor(uint8_t level) { (void)level; return 0; }
 #endif
 
 NavaCLIModule *navaCLIModule = nullptr;
+
+// Numero de un argumento; -1 si no empieza por cifra (atoi devolvia 0, y "ch_set foo ..." pisaba el canal 0).
+static long navaNumArg(const std::string &s)
+{
+    return (!s.empty() && s[0] >= '0' && s[0] <= '9') ? strtol(s.c_str(), nullptr, 10) : -1;
+}
+
+// ID de nodo en hexadecimal COMPLETO, con o sin '!'. Rechaza texto suelto, el 0 y la difusion.
+static bool navaNodeIdArg(std::string s, uint32_t &id)
+{
+    while (!s.empty() && (s.front() == ' ' || s.front() == '!')) s.erase(0, 1);
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    if (s.empty() || s.length() > 8 || s.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return false;
+    id = strtoul(s.c_str(), nullptr, 16);
+    return id != 0 && id != NODENUM_BROADCAST;
+}
+
+// Minusculas en la orden y, si sus argumentos son palabras clave, tambien en ellos ("ble On" del movil).
+static void navaLowerCommand(std::string &cmd)
+{
+    size_t end = cmd.find(' ');
+    const std::string word = cmd.substr(0, end);
+    bool literal = false;
+    for (const char *w : {"ch_set", "set_url", "set_name", "msg", "set_tz"})
+        if (strcasecmp(word.c_str(), w) == 0) literal = true;
+    if (!literal || end == std::string::npos) end = cmd.length();
+    for (size_t i = 0; i < end; i++) cmd[i] = tolower((unsigned char)cmd[i]);
+}
 
 bool navaAutoFavoriteEnabled = true; // Auto-favoriteo de routers directos 0-hop (default ON)
 
@@ -1063,18 +1096,33 @@ void NavaCLIModule::saveResiliencePrefs() {
 }
 
 // Helper: motivo de reset de Nordic nRF52 decodificado a texto corto
+// NAVARICO-V6 (27/09/2026): LAS MASCARAS ESTABAN MAL. Estaban desplazadas 12 bits y sin el bit del
+// comparador: decian 0x10=OFF, 0x20=LPCOMP, 0x40=DIF, 0x80=NFC, 0x10000=VBUS. En el nRF52840 los
+// bits reales (CMSIS, POWER_RESETREAS_*_Pos) son: 0=RESETPIN, 1=DOG, 2=SREQ, 3=LOCKUP, 16=OFF,
+// 17=LPCOMP, 18=DIF, 19=NFC, 20=VBUS. Consecuencia del error: un despertar POR BATERIA (LPCOMP,
+// 0x20000) salia como "UNKNOWN" y uno por apagado (0x10000) como "VBUS", asi que el aviso [Boot]
+// NUNCA podia atribuir un despertar al comparador -- justo la evidencia que hace falta para
+// verificar esto. Se comprueba mejor por el HEXADECIMAL que por el nombre.
 static const char *navaricoResetReasonName(uint32_t reas)
 {
     if (reas == 0) return "POWER_ON";
-    if (reas & 0x01) return "RESETPIN";
-    if (reas & 0x02) return "DOG";
-    if (reas & 0x04) return "SREQ";
-    if (reas & 0x08) return "LOCKUP";
-    if (reas & 0x10) return "OFF_RESET";
-    if (reas & 0x20) return "LPCOMP";
-    if (reas & 0x40) return "DIF";
-    if (reas & 0x80) return "NFC";
-    if (reas & 0x10000) return "VBUS";
+#if defined(ARCH_NRF52)
+    if (reas & POWER_RESETREAS_RESETPIN_Msk) return "RESETPIN";
+    if (reas & POWER_RESETREAS_DOG_Msk) return "DOG";
+    if (reas & POWER_RESETREAS_SREQ_Msk) return "SREQ";
+    if (reas & POWER_RESETREAS_LOCKUP_Msk) return "LOCKUP";
+    if (reas & POWER_RESETREAS_OFF_Msk) return "OFF_RESET";
+    if (reas & POWER_RESETREAS_LPCOMP_Msk) return "LPCOMP";
+    if (reas & POWER_RESETREAS_DIF_Msk) return "DIF";
+    if (reas & POWER_RESETREAS_NFC_Msk) return "NFC";
+    if (reas & POWER_RESETREAS_VBUS_Msk) return "VBUS";
+#else
+    // NAVARICO-V6 (30/09/2026): POWER_RESETREAS es un periferico de Nordic y estas mascaras NO
+    // existen fuera de nRF52, asi que este fichero NO COMPILABA para las 4 recetas Heltec de ESP32
+    // (roto desde el 27/09/2026: nadie las compilaba). En ESP32 rawResetReason se queda a 0 -lo fija
+    // el bloque de stubs de arriba-, asi que la funcion sale por "POWER_ON" y nunca llega aqui:
+    // la guarda esta para que COMPILE en las 16 recetas, no porque haya mascaras equivalentes.
+#endif
     return "UNKNOWN";
 }
 
@@ -1386,9 +1434,18 @@ bool NavaCLIModule::navaKeyIsAdminInConfig(const uint8_t *pubKey)
     return false;
 }
 
+// V5.3 (D-11, 30/09/2026): LA PUERTA UNICA. Antes habia sitios que decidian la autoridad mirando
+// solo la MARCA del nodo (el bit 24). Eso es exactamente el "pestillo" que D-11 manda no usar: la
+// marca se pone una vez y se persiste, asi que un administrador cuya clave se retiro de la App
+// seguiria autorizado de por vida. Aqui se exigen las DOS cosas y en un solo sitio, para que no
+// vuelva a haber una puerta a medias ("blindaje a medias = trampa").
+bool NavaCLIModule::navaIsAdminAuthorized(const uint8_t *pubKey, bool nodeMarkedAdmin)
+{
+    return nodeMarkedAdmin && navaKeyIsAdminInConfig(pubKey);
+}
+
 bool NavaCLIModule::navaKeyIsValid(const uint8_t *key)
 {    if (!key || navaKeyIsEmpty(key)) return false;
-
     // Rechazar claves corruptas o residuales de shift con más de 10 ceros
     size_t zeroCount = 0;
     for (size_t i = 0; i < 32; i++) {
@@ -2032,6 +2089,9 @@ bool NavaCLIModule::navaTunnelAllowsPacket(const meshtastic_MeshPacket *p)
     return false;
 }
 
+static bool panicDutySaved = false;
+static bool panicDutyPrev = false;
+
 void NavaCLIModule::startPanic(const NavaPanicPulse &pulse)
 {
     // Si ya estamos en pánico activo para la misma sesión, anclamos el tiempo y no movemos el reloj
@@ -2064,11 +2124,19 @@ void NavaCLIModule::startPanic(const NavaPanicPulse &pulse)
     prefs.panic_target_slot = pulse.channel_slot;
     prefs.panic_target_freq = pulse.freq_mhz;
     prefs.panic_rollback_mins = pulse.rollback_minutes;
+    // Un panico nuevo sustituye al periodo de prueba anterior: si no, uno definitivo se revertia solo.
+    prefs.panic_trial_active = 0;
+    prefs.panic_trial_deadline_ms = 0;
     // Anclaje Monotónico de Sesión
     prefs.panic_target_time_ms = millis() + ((uint32_t)pulse.remaining_seconds * 1000);
     prefs.panic_last_pulse_ms = millis();
     saveResiliencePrefs();
 
+    // Solo durante la cuenta atras: el salto graba la config y sin restaurarlo quedaba permanente.
+    if (!panicDutySaved) {
+        panicDutySaved = true;
+        panicDutyPrev = config.lora.override_duty_cycle;
+    }
     config.lora.override_duty_cycle = true;
 
     // Emisión de aviso textual claro por difusión en el canal CLI (Navadmin o asignado)
@@ -2193,7 +2261,7 @@ void NavaCLIModule::cancelPanicRollback()
 // (la frecuencia se deriva del hash del nombre del canal primario, identico en todos los
 // nodos) + modulacion explicita del preset + canal 0 primario reafirmado (nombre exacto
 // "SFNarrow" con mayusculas, PSK 01, role PRIMARY - leccion I18).
-void NavaCLIModule::canonicalizeLoraForPreset(meshtastic_Config_LoRaConfig_ModemPreset preset)
+void NavaCLIModule::canonicalizeLoraForPreset(meshtastic_Config_LoRaConfig_ModemPreset preset, bool resetChannel0)
 {
     // Parametros reales del preset (nRF52: wideLora=false). OJO: LONG_SLOW/LONG_MODERATE/
     // LONG_TURBO usan CR 4/8 (codigo 8), el resto CR 4/5 — el campo explicito SOBREESCRIBE
@@ -2218,6 +2286,9 @@ void NavaCLIModule::canonicalizeLoraForPreset(meshtastic_Config_LoRaConfig_Modem
     prefs.lora_spread_factor = config.lora.spread_factor;
     prefs.lora_coding_rate = config.lora.coding_rate;
     prefs.lora_configured = 1;
+
+    // Solo el panico: set_preset respeta el nombre y la clave del canal 0 del operador.
+    if (!resetChannel0) return;
 
     // Canal 0 primario reafirmado con la identidad canonica exacta
     meshtastic_Channel ch0 = channels.getByIndex(0);
@@ -2478,14 +2549,14 @@ bool NavaCLIModule::base64Decode(const std::string &in, uint8_t *out, size_t &ou
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)in[i];
         int8_t val = b64inv[c];
-        if (val < 0) continue;
+        if (c == ' ') continue;
+        if (val < 0) return false; // antes se saltaba: una clave mal copiada se daba por buena
         buf = (buf << 6) | (uint8_t)val;
         bits += 6;
         if (bits >= 8) {
             bits -= 8;
-            if (w < maxLen) {
-                out[w++] = (uint8_t)(buf >> bits);
-            }
+            if (w >= maxLen) return false; // antes se recortaba en silencio
+            out[w++] = (uint8_t)(buf >> bits);
         }
     }
     outLen = w;
@@ -2691,7 +2762,7 @@ static bool navaClaveApagada(const meshtastic_ChannelSettings &s)
 
 bool NavaCLIModule::wantPacket(const meshtastic_MeshPacket *p)
 {
-    if (p != nullptr) {
+    if (p != nullptr && !isFromUs(p)) { // los propios tambien pasan por aqui y no son recepcion
         statsRxPackets++;
         // --- INYECCIÓN NAVARRICO: REGISTRO PROMISCUO RXLOG ---
         RxLogEntry &entry = rxLog[rxLogIndex];
@@ -2747,14 +2818,10 @@ bool NavaCLIModule::wantPacket(const meshtastic_MeshPacket *p)
         }
     }
     
-    // Olfateamos telemetría local pasiva para actualizar la caché redundante
-    if (p != nullptr && p->decoded.portnum == meshtastic_PortNum_TELEMETRY_APP && p->from == nodeDB->getNodeNum()) {
-        return true;
-    }
-
     // NAVARICO V5.1: recibir la respuesta del traceroute (dirigida a nosotros) para
     // reenviarsela a quien pidio /nava trace
     if (p != nullptr && traceAwaiting && p->decoded.portnum == meshtastic_PortNum_TRACEROUTE_APP &&
+        p->from == traceTarget && p->decoded.request_id != 0 &&
         !isBroadcast(p->to) && p->to == nodeDB->getNodeNum()) {
         return true;
     }
@@ -2766,7 +2833,8 @@ ProcessMessage NavaCLIModule::handleReceived(const meshtastic_MeshPacket &mp)
 {
     // NAVARICO V5.1: la sonda de traceroute respondio (paquete dirigido a nosotros):
     // reenviar el resultado al que pidio /nava trace, por el mismo canal por el que hablo.
-    if (traceAwaiting && mp.decoded.portnum == meshtastic_PortNum_TRACEROUTE_APP &&
+    if (traceAwaiting && mp.decoded.portnum == meshtastic_PortNum_TRACEROUTE_APP && mp.from == traceTarget &&
+        mp.decoded.request_id != 0 && // solo la RESPUESTA del destino, no la peticion de un tercero
         !isBroadcast(mp.to) && mp.to == nodeDB->getNodeNum()) {
         traceAwaiting = false;
         traceReplyDeadlineMs = 0;
@@ -2848,21 +2916,6 @@ ProcessMessage NavaCLIModule::handleReceived(const meshtastic_MeshPacket &mp)
         }
         return ProcessMessage::CONTINUE;
     }
-    if (mp.decoded.portnum == meshtastic_PortNum_TELEMETRY_APP) {
-        meshtastic_Telemetry telemetry = meshtastic_Telemetry_init_zero;
-        if (pb_decode_from_bytes(mp.decoded.payload.bytes, mp.decoded.payload.size, &meshtastic_Telemetry_msg, &telemetry)) {
-            if (telemetry.which_variant == meshtastic_Telemetry_environment_metrics_tag) {
-                auto &m = telemetry.variant.environment_metrics;
-                if (m.has_temperature) {
-                    latestTemp = m.temperature;
-                    latestHum = m.relative_humidity;
-                    hasTelemetryCache = true;
-                }
-            }
-        }
-        return ProcessMessage::CONTINUE;
-    }
-
     // Comprobar si es un pulso binario de pánico o consolidación (SOLO canal privado de flota, slot >= 2)
     if (mp.decoded.portnum == meshtastic_PortNum_PRIVATE_APP && mp.decoded.payload.size >= 24 && prefs.cliChannelSlot >= 2 &&
         mp.channel == prefs.cliChannelSlot) {
@@ -3108,7 +3161,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         }
     }
     
-    bool isDirected = false;
+    bool isDirected = false;   // !ID o @grupo
+    bool isIndividual = false; // solo !ID: "@a wipe CONFIRM" es un lote, aunque vaya dirigido
 
     // 1. Filtrado dinámico individual (!ID)
     if (cmd.rfind("!", 0) == 0) {
@@ -3120,6 +3174,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 return;
             }
             isDirected = true;
+            isIndividual = true;
             cmd = cmd.substr(spacePos + 1);
             while (!cmd.empty() && (cmd.front() == ' ' || cmd.front() == '\'' || cmd.front() == '"' || cmd.front() == '\t')) {
                 cmd.erase(0, 1);
@@ -3158,6 +3213,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         }
     }
 
+    navaLowerCommand(cmd);
+
     // 3. Filtro de canal híbrido y gestión de flota
     if (replyChannel != 0) {
         bool isPrivateAdminChan = (replyChannel == prefs.cliChannelSlot && prefs.cliChannelSlot >= 2);
@@ -3167,7 +3224,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             // seguridad nuclear o riesgo de malla). Auditoria 26/08: set_lora/set_freq/set_preset
             // NO en lote (desalineacion de malla), tampoco txpower/quimicas/energia (por nodo),
             // ni mute/storm/txoff (cortan la propagacion). Nucleares siempre individuales.
-            bool individualOnly = (cmd.rfind("fav", 0) == 0 ||
+            bool individualOnly = (cmd.rfind("fav", 0) == 0 || isRelayCommand(cmd) ||
                                   cmd.rfind("set_pos ", 0) == 0 ||
                                   cmd.rfind("set_name", 0) == 0 ||
                                   cmd == "pos_clear" ||
@@ -3187,8 +3244,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                                   cmd == "ch_reset" ||
                                   cmd == "reboot" ||
                                   cmd == "factory_reset" ||
-                                  cmd == "full_reset" ||
-                                  cmd == "wipe" ||
+                                  cmd.rfind("full_reset", 0) == 0 || // con ==, "wipe CONFIRM" pasaba en lote
+                                  cmd.rfind("wipe", 0) == 0 ||
                                   cmd == "keys_clear" ||
                                   cmd.rfind("set_preset", 0) == 0 ||
                                   cmd.rfind("set_url", 0) == 0 ||
@@ -3204,9 +3261,13 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                                   cmd.rfind("ble", 0) == 0 ||
                                   cmd.rfind("test_tx", 0) == 0 ||
                                   cmd == "nodeinfo" ||
+                                  cmd.rfind("msg", 0) == 0 ||
+                                  cmd == "bell" ||
+                                  cmd == "admin_ls" ||
+                                  cmd == "keys_ls" ||
                                   cmd == "pos" ||
                                   cmd.rfind("sendtel", 0) == 0);
-            if (individualOnly && !isDirected) {
+            if (individualOnly && !isIndividual) {
                 enqueueResponse(replyDest, replyChannel, "ERR: COMANDO INDIVIDUAL (USA !ID O DM)", true, false, hops);
                 return;
             }
@@ -3230,6 +3291,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                                          cmd == "ch_ls" || cmd == "peers" || cmd == "rxlog" ||
                                          cmd == "afc" || cmd == "reset_reason" ||
                                          cmd.rfind("route", 0) == 0 || cmd.rfind("trace", 0) == 0);
+                // La ayuda muestra el ESTADO: el PIN y las coordenadas no pueden salir por el canal publico.
+                if (cmd.rfind("help set_pin", 0) == 0 || cmd == "help set_pos") dirigidoPermitido = false;
                 if (!dirigidoPermitido) {
                     enqueueResponse(replyDest, replyChannel, "ERR: SOLO DM SEGURO", true, false, hops);
                     return;
@@ -3261,8 +3324,11 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, usageAndState(topic), true, false, hops);
         } else {
             enqueueResponse(replyDest, replyChannel,
-                "CMDS:\n[Q] ping / status / env / channel / peers / bat / power\n[Q] rxlog / afc / reset_reason / noise / stats / log\n[E] ch_ls / ch_set / ch_del / ch_url / set_cli_chan / navadmin_mute / ch_reset\n[E] ch_mqtt / set_ok_to_mqtt / set_pos / set_pos_tx / set_nodeinfo_tx / set_telem_tx / pos_clear\n[E] set_preset / set_url / panic / panic_ok\n[E] mute / set_pin / test_tx / set_chem / set_vbat / set_vwake / storm / txoff / txon / ble\n[E] msg / bell / pos / nodeinfo / sendtel / fav / ign / db_purge / db_clear\n[E] set_name / set_role / set_rebroadcast / set_mqtt / set_tz / set_hops / set_txpower\n[E] sleepmsg / reboot / factory_reset / full_reset / wipe / admin_ls / keys_ls / keys_clear\n\nAYUDA: /nava help <cmd>\nDIR: ![ID] / @[r/c/a] / @name:[pref]", true, false, hops);
+                "CMDS:\n[Q] ping / status / env / channel / peers / bat / power\n[Q] rxlog / afc / reset_reason / noise / stats / log\n[E] ch_ls / ch_set / ch_del / ch_url / set_cli_chan / navadmin_mute / ch_reset\n[E] ch_mqtt / set_ok_to_mqtt / set_pos / set_pos_tx / set_nodeinfo_tx / set_telem_tx / pos_clear\n[E] set_preset / set_url / panic / panic_ok\n[E] mute / set_pin / test_tx / set_chem / set_vbat / set_vwake / storm / txoff / txon / ble\n[E] msg / bell / pos / nodeinfo / sendtel / fav / ign / db_purge / db_clear\n[E] set_name / set_role / set_rebroadcast / set_mqtt / set_tz / set_hops / set_txpower\n[E] set_relay / set_base / nireq / idr / repeaters / good_practices\n[E] sleepmsg / reboot / factory_reset / full_reset / wipe / admin_ls / keys_ls / keys_clear\n\nAYUDA: /nava help <cmd>\nDIR: ![ID] / @[r/c/a] / @name:[pref]", true, false, hops);
         }
+    }
+    else if (isRelayCommand(cmd)) {
+        handleRelayCommand(cmd, replyChannel, replyDest, hops);
     }
     else if (cmd == "ping") {
         auto it = lastPingTime.find(fromNode);
@@ -3326,9 +3392,21 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         int32_t tempRaw = 0;
         if (sd_temp_get(&tempRaw) == NRF_SUCCESS) cpuTemp = tempRaw / 4.0f;
         #endif
-        if (hasTelemetryCache) {
+        bool hasExt = false;
+        float extTemp = 0.0f, extHum = 0.0f;
+#if !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
+        // Lectura directa: los paquetes propios no llegan a este modulo, asi que la cache nunca se llenaba.
+        meshtastic_Telemetry tel = meshtastic_Telemetry_init_zero;
+        if (environmentTelemetryModule && environmentTelemetryModule->getEnvironmentTelemetry(&tel) &&
+            tel.variant.environment_metrics.has_temperature) {
+            hasExt = true;
+            extTemp = tel.variant.environment_metrics.temperature;
+            extHum = tel.variant.environment_metrics.relative_humidity;
+        }
+#endif
+        if (hasExt) {
             snprintf(buf, sizeof(buf), "Bat: %d mV | Heap: %lu B | Chip: %.1f C | Ext: %.1f C %.0f%%",
-                     powerStatus->getBatteryVoltageMv(), (unsigned long)freeHeap, cpuTemp, latestTemp, latestHum);
+                     powerStatus->getBatteryVoltageMv(), (unsigned long)freeHeap, cpuTemp, extTemp, extHum);
         } else {
             snprintf(buf, sizeof(buf), "Bat: %d mV | Heap: %lu B | Chip: %.1f C | Ext: ERROR/SIN I2C",
                      powerStatus->getBatteryVoltageMv(), (unsigned long)freeHeap, cpuTemp);
@@ -3347,13 +3425,12 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         bool found = false;
         for (size_t i = 0; i < totalNodos; i++) {
             const meshtastic_NodeInfoLite *node = nodeDB->getMeshNodeByIndex(i);
-            if (node && node->hops_away == 0 && node->num != nodeDB->getNodeNum()) {
+            if (node && node->has_hops_away && node->hops_away == 0 && node->num != nodeDB->getNodeNum()) {
                 found = true;
                 char pBuf[80];
-                uint32_t ago = (millis() - node->last_heard) / 1000;
-                const char *rol = (node->role == meshtastic_Config_DeviceConfig_Role_ROUTER) ? "R:ROUTER" : "R:CLIENT";
-                snprintf(pBuf, sizeof(pBuf), "!%08x | %s | S:%.1f | Hace:%lus\n",
-                         (unsigned int)node->num, rol, node->snr, (unsigned long)ago);
+                // last_heard es hora real, no millis(): restarlos daba una antiguedad sin sentido
+                snprintf(pBuf, sizeof(pBuf), "!%08x | R:%s | S:%.1f | Hace:%lus\n", (unsigned int)node->num,
+                         getRoleName(node->role).c_str(), node->snr, (unsigned long)sinceLastSeen(node));
                 peersList += pBuf;
             }
         }
@@ -3379,10 +3456,56 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         enqueueResponse(replyDest, replyChannel, buf, true, false, hops);
     }
     else if (cmd == "reset_reason") {
-        char buf[140];
+        char buf[200];
         snprintf(buf, sizeof(buf), "RESETREAS: 0x%08X (%s)",
                  (unsigned int)rawResetReason, navaricoResetReasonName(rawResetReason));
         navaAppendFr(buf, sizeof(buf)); // V5.1: FR:n = restablecimientos de fabrica sufridos
+#ifdef ARCH_NRF52
+        // TEMPORAL-DIAG (27/09): leer el comparador DE VERDAD, con el nodo DESPIERTO. QUITAR cuando
+        // el dormir/despertar quede verificado (buscar "TEMPORAL-DIAG" en todo el arbol: esto, el
+        // #include <hal/nrf_lpcomp.h> y el extern de getActiveLpcompThreshold de arriba, y nada mas).
+        // Se arma igual que al irse a dormir, se leen los registros que han quedado escritos y lo que
+        // DICE el comparador, y se apaga. res=1 -> entrada POR ENCIMA de la referencia; res=0 -> por
+        // debajo. Sirve para MEDIR el umbral real moviendo la fuente, en vez de deducirlo del codigo.
+        // NO se toca el periferico POWER: escribir GPREGRET2 a mano fue lo que rompio el apagado en
+        // el intento anterior. Aqui solo se usa el LPCOMP.
+        {
+            volatile uint32_t *lp = (volatile uint32_t *)0x40013000UL;  // NRF_LPCOMP
+            volatile uint32_t *cnf = (volatile uint32_t *)0x5000077CUL; // P0.PIN_CNF[31] = BATTERY_PIN
+#ifndef BATTERY_LPCOMP_INPUT
+#define BATTERY_LPCOMP_INPUT 7 // P0.31 / AIN7 si el variant no lo define
+#endif
+            uint32_t cnfAntes = *cnf;
+            // El pin de la bateria tiene que estar como ANALOGICO: entrada digital desconectada y sin
+            // pull. Con el buffer digital conectado o un pull activo (13k), un divisor de 1M+1M queda
+            // dominado por el pull y el comparador NO ve la bateria: daria res=0 a cualquier tension.
+            // 0x2 es el valor de reset del chip para un pin analogico.
+            *cnf = 0x00000002UL;
+            lp[0x500 / 4] = 0;                                   // ENABLE = Disabled
+            lp[0x508 / 4] = (uint32_t)getActiveLpcompThreshold(); // REFSEL
+            lp[0x520 / 4] = 0;                                   // ANADETECT = Cross
+            lp[0x538 / 4] = 1;                                   // HYST = Enabled
+            lp[0x504 / 4] = (uint32_t)BATTERY_LPCOMP_INPUT;       // PSEL
+            lp[0x100 / 4] = 0;                                   // EVENTS_READY = 0
+            lp[0x500 / 4] = 1;                                   // ENABLE = Enabled
+            lp[0x000 / 4] = 1;                                   // TASKS_START
+            for (volatile int w = 0; w < 4000; w++) {
+                ; // dejar asentar el comparador
+            }
+            lp[0x008 / 4] = 1; // TASKS_SAMPLE: sin esto RESULT no se actualiza y "res" no vale
+            for (volatile int w = 0; w < 400; w++) {
+                ;
+            }
+            size_t n = strlen(buf);
+            // res  = lo que DICE el comparador (1 = entrada POR ENCIMA de la referencia)
+            // psel = pin que ha quedado seleccionado (7 = P0.31/AIN7, el de la bateria)
+            // cnf  = configuracion del pin ANTES de arreglarla (0x2 = ya era analogico)
+            snprintf(buf + n, sizeof(buf) - n, " | LP res=%u psel=%u cnf=%X",
+                     (unsigned int)lp[0x400 / 4], (unsigned int)lp[0x504 / 4], (unsigned int)cnfAntes);
+            lp[0x500 / 4] = 0; // apagar: no dejar el comparador consumiendo
+            *cnf = cnfAntes;   // devolver el pin como estaba
+        }
+#endif
         enqueueResponse(replyDest, replyChannel, buf, true, false, hops);
     }
     else if (cmd.rfind("route", 0) == 0) {
@@ -3392,12 +3515,22 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, usageAndState("route"), true, false, hops);
             return;
         }
-        uint32_t targetId = strtoul(targetStr.c_str(), NULL, 16);
+        uint32_t targetId = 0;
+        if (!navaNodeIdArg(targetStr, targetId)) {
+            enqueueResponse(replyDest, replyChannel, "ERR: ID NO VALIDO (Ej: !a1b2c3d4)", true, false, hops);
+            return;
+        }
         const meshtastic_NodeInfoLite *targetNode = nodeDB->getMeshNode(targetId);
         if (targetNode) {
             char buf[100];
-            snprintf(buf, sizeof(buf), "RUTA A !%08x: Saltos:%d | SNR:%.1f | Hace:%lus",
-                     (unsigned int)targetId, targetNode->hops_away, targetNode->snr, (unsigned long)((millis() - targetNode->last_heard)/1000));
+            if (targetNode->last_heard == 0)
+                snprintf(buf, sizeof(buf), "RUTA A !%08x: AUN NO OIDO. Prueba trace", (unsigned int)targetId);
+            else if (!targetNode->has_hops_away)
+                snprintf(buf, sizeof(buf), "RUTA A !%08x: Saltos:? | SNR:%.1f | Hace:%lus", (unsigned int)targetId,
+                         targetNode->snr, (unsigned long)sinceLastSeen(targetNode));
+            else
+                snprintf(buf, sizeof(buf), "RUTA A !%08x: Saltos:%d | SNR:%.1f | Hace:%lus", (unsigned int)targetId,
+                         targetNode->hops_away, targetNode->snr, (unsigned long)sinceLastSeen(targetNode));
             enqueueResponse(replyDest, replyChannel, buf, true, false, hops);
         } else {
             enqueueResponse(replyDest, replyChannel, "NODO NO ENCONTRADO EN TABLA", true, false, hops);
@@ -3410,7 +3543,11 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, usageAndState("trace"), true, false, hops);
             return;
         }
-        uint32_t targetId = strtoul(targetStr.c_str(), NULL, 16);
+        uint32_t targetId = 0;
+        if (!navaNodeIdArg(targetStr, targetId)) {
+            enqueueResponse(replyDest, replyChannel, "ERR: ID NO VALIDO (Ej: !a1b2c3d4)", true, false, hops);
+            return;
+        }
         // V5: desacople asincrono - ACK inmediato y sonda RF a los 8s (evita colisiones en mallas lentas)
         traceTarget = targetId;
         tracePending = true;
@@ -3486,7 +3623,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, "ERR: USO: ch_set <slot 0|2-7> <nombre> <psk_base64>", true, false, hops);
             return;
         }
-        int slot = atoi(arg.substr(0, sp1).c_str());
+        int slot = (int)navaNumArg(arg.substr(0, sp1));
         if (slot != 0 && (slot < 2 || slot > 7)) {
             enqueueResponse(replyDest, replyChannel, "ERR: SLOT INVALIDO (0=Primario, 2-7=Secundarios; 1 Navadmin protegido)", true, false, hops);
             return;
@@ -3548,8 +3685,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         strncpy(ch.settings.name, chName.c_str(), sizeof(ch.settings.name) - 1);
         ch.settings.psk.size = pskLen;
         memcpy(ch.settings.psk.bytes, pskBytes, pskLen);
-        ch.settings.uplink_enabled = true;
-        ch.settings.downlink_enabled = true;
+        ch.settings.uplink_enabled = false; // un canal privado no se abre a MQTT sin pedirlo (ch_mqtt)
+        ch.settings.downlink_enabled = false;
         ch.settings.has_module_settings = true;
         channels.setChannel(ch);
         channels.onConfigChanged();
@@ -3560,15 +3697,15 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         rc.name[11] = '\0';
         rc.psk_len = pskLen;
         memcpy(rc.psk, pskBytes, pskLen);
-        rc.uplink_enabled = 1;
-        rc.downlink_enabled = 1;
+        rc.uplink_enabled = 0;
+        rc.downlink_enabled = 0;
         rc.is_active = 1;
         saveResiliencePrefs();
 
         logEvent("CH_SET slot %d %s", slot, chName.c_str());
         const char *tStr = (pskLen == 1) ? "#1" : (pskLen == 16) ? "AES128" : "AES256";
         char respBuf[100];
-        snprintf(respBuf, sizeof(respBuf), "OK: CANAL %d \"%s\" CREADO (%s)", slot, chName.c_str(), tStr);
+        snprintf(respBuf, sizeof(respBuf), "OK: CANAL %d \"%s\" CREADO (%s, MQTT CERRADO)", slot, chName.c_str(), tStr);
         enqueueResponse(replyDest, replyChannel, respBuf, true, false, hops);
     }
     else if (cmd.rfind("ch_del", 0) == 0) {
@@ -3578,7 +3715,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, usageAndState("ch_del"), true, false, hops);
             return;
         }
-        int slot = atoi(arg.c_str());
+        int slot = (int)navaNumArg(arg);
         if (slot < 2 || slot > 7) {
             enqueueResponse(replyDest, replyChannel, "ERR: SLOT INVALIDO (SOLO 2-7)", true, false, hops);
             return;
@@ -3613,6 +3750,12 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
     else if (cmd.rfind("ch_url", 0) == 0) {
         std::string arg = (cmd.length() > 6) ? cmd.substr(6) : "";
         while (!arg.empty() && arg.front() == ' ') arg.erase(0, 1);
+        // Pedido desde el canal de flota, el privado solo es privado si conocemos la clave de quien lo pide.
+        const meshtastic_NodeInfoLite *asker = nodeDB->getMeshNode(fromNode);
+        if (!asker || asker->public_key.size != 32) {
+            enqueueResponse(replyDest, replyChannel, "ERR: NO TENGO TU CLAVE PUBLICA. PIDELO POR PRIVADO", true, false, hops);
+            return;
+        }
         // V5.3 (bloque 5): "all" genera el ESPEJO COMPLETO del nodo (todos los huecos + la radio), que
         // es exactamente lo que se aplica con set_url. Sin argumento se mantiene el enlace de un canal.
         if (strcasecmp(arg.c_str(), "all") == 0 || strcasecmp(arg.c_str(), "todo") == 0) {
@@ -3640,7 +3783,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         }
         int slot = 0;
         if (!arg.empty()) {
-            slot = atoi(arg.c_str());
+            slot = (int)navaNumArg(arg);
             if (slot < 0 || slot > 7) {
                 enqueueResponse(replyDest, replyChannel, "ERR: SLOT INVALIDO (0-7)", true, false, hops);
                 return;
@@ -3963,7 +4106,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, usageAndState("set_cli_chan"), true, false, hops);
             return;
         }
-        int slot = atoi(arg.c_str());
+        int slot = (int)navaNumArg(arg);
         if (slot < 1 || slot > 7) {
             enqueueResponse(replyDest, replyChannel, "ERR: SLOT INVALIDO (1-7)", true, false, hops);
             return;
@@ -4044,7 +4187,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         // V5.3 (portado 24/09/2026): este comando devuelve la consola al canal 1 y borra el silencio del
         // canal publico; antes lo hacia sin decirlo.
         enqueueResponse(replyDest, replyChannel,
-                        "OK: CANALES RESTAURADOS A FABRICA (Navadmin Slot 1). AVISO: SILENCIO DEL CANAL 1 "
+                        "OK: CANALES 2-7 BORRADOS Y NAVADMIN REPUESTO (canal 0 sin cambios). AVISO: SILENCIO DEL CANAL 1 "
                         "DESACTIVADO Y CONSOLA AL CANAL 1",
                         true, false, hops);
     }
@@ -4057,7 +4200,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         }
         size_t sp = arg.find(' ');
         if (sp == std::string::npos) {
-            int slot = atoi(arg.c_str());
+            int slot = (int)navaNumArg(arg);
             if (slot < 0 || slot > 7) {
                 enqueueResponse(replyDest, replyChannel, "ERR: SLOT INVALIDO (0-7)", true, false, hops);
                 return;
@@ -4068,7 +4211,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, buf, true, false, hops);
             return;
         }
-        int slot = atoi(arg.substr(0, sp).c_str());
+        int slot = (int)navaNumArg(arg.substr(0, sp));
         if (slot < 0 || slot > 7) {
             enqueueResponse(replyDest, replyChannel, "ERR: SLOT INVALIDO (0-7)", true, false, hops);
             return;
@@ -4157,6 +4300,10 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         }
         char *endPtr3 = nullptr;
         alt = (int)strtol(endPtr2, &endPtr3, 10);
+        if (!(lat >= -90.0f && lat <= 90.0f && lon >= -180.0f && lon <= 180.0f)) {
+            enqueueResponse(replyDest, replyChannel, "ERR: COORDENADAS FUERA DE RANGO (lat -90..90, lon -180..180)", true, false, hops);
+            return;
+        }
         config.position.fixed_position = true;
         meshtastic_Position pos = meshtastic_Position_init_zero;
         pos.latitude_i = (int32_t)(lat * 1e7f);
@@ -4219,7 +4366,11 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             config.position.position_broadcast_secs = 259200;
             nodeDB->saveToDisk(SEGMENT_CONFIG);
             saveResiliencePrefs();
-            enqueueResponse(replyDest, replyChannel, "OK: DIFUSION DE POSICION ACTIVADA (cada 72h / 259200s)", true, false, hops);
+            uint8_t posChan = 0;
+            enqueueResponse(replyDest, replyChannel,
+                            findPositionChannel(posChan) ? "OK: DIFUSION DE POSICION ACTIVADA (cada 72h / 259200s)"
+                                                         : "OK: CADA 72h. AVISO: NINGUN CANAL COMPARTE POSICION, NO SALDRA (ACTIVALO EN LA APP)",
+                            true, false, hops);
         } else if (!arg.empty()) {
             uint32_t mins = strtoul(arg.c_str(), NULL, 10);
             if (mins >= 1 && mins <= 10080) {
@@ -4228,8 +4379,10 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 config.position.position_broadcast_secs = prefs.pos_tx_secs;
                 nodeDB->saveToDisk(SEGMENT_CONFIG);
                 saveResiliencePrefs();
-                char bBuf[100];
-                snprintf(bBuf, sizeof(bBuf), "OK: DIFUSION DE POSICION CADA %u min (Persiste)", (unsigned int)mins);
+                char bBuf[130];
+                uint8_t posChan = 0;
+                snprintf(bBuf, sizeof(bBuf), "OK: DIFUSION DE POSICION CADA %u min (Persiste)%s", (unsigned int)mins,
+                         findPositionChannel(posChan) ? "" : ". AVISO: NINGUN CANAL COMPARTE POSICION, NO SALDRA (ACTIVALO EN LA APP)");
                 enqueueResponse(replyDest, replyChannel, bBuf, true, false, hops);
             } else {
                 enqueueResponse(replyDest, replyChannel, usageAndState("set_pos_tx"), true, false, hops);
@@ -4303,6 +4456,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             moduleConfig.telemetry.power_update_interval = 43200;
             moduleConfig.telemetry.air_quality_interval = 43200;
             moduleConfig.telemetry.health_update_interval = 43200;
+            moduleConfig.telemetry.device_telemetry_enabled = true; // sin el interruptor, el intervalo no emite nada
             nodeDB->saveToDisk(SEGMENT_MODULECONFIG);
             saveResiliencePrefs();
             enqueueResponse(replyDest, replyChannel, "OK: REPORTE DE TELEMETRIA ACTIVADO (cada 12h)", true, false, hops);
@@ -4320,6 +4474,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 moduleConfig.telemetry.power_update_interval = prefs.telem_power_secs;
                 moduleConfig.telemetry.air_quality_interval = prefs.telem_air_secs;
                 moduleConfig.telemetry.health_update_interval = prefs.telem_health_secs;
+                moduleConfig.telemetry.device_telemetry_enabled = true;
                 nodeDB->saveToDisk(SEGMENT_MODULECONFIG);
                 saveResiliencePrefs();
                 char bBuf[100];
@@ -4354,8 +4509,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         }
 
         // Fix F5 (29/08): recetario canonico completo (preset + freq 0 + slot 0 + bw/sf/cr
-        // explicitos + canal 0 reafirmado), compartido con el salto de panico
-        canonicalizeLoraForPreset(preset);
+        // explicitos), compartido con el salto de panico (que ademas reafirma el canal 0)
+        canonicalizeLoraForPreset(preset, false);
         nodeDB->saveToDisk(SEGMENT_CONFIG);
         saveResiliencePrefs();
 
@@ -4407,7 +4562,10 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, "ERR: USO: panic <preset|params> [minutos=10] [rollback_mins=0]", true, false, hops);
             return;
         }
-        if (mins < 2 || mins > 120) mins = 10;
+        if (mins < 2 || mins > 120 || rollbackMins > 1440) {
+            enqueueResponse(replyDest, replyChannel, "ERR: MINUTOS INVALIDOS (aviso 2-120, prueba 0-1440)", true, false, hops);
+            return;
+        }
 
         NavaPanicPulse pulse;
         memset(&pulse, 0, sizeof(pulse));
@@ -4517,7 +4675,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
 
         logEvent("SET_PIN cambiado");
         char respBuf[80];
-        snprintf(respBuf, sizeof(respBuf), "OK: PIN BT CAMBIADO A %lu (Persiste)", (unsigned long)pin);
+        snprintf(respBuf, sizeof(respBuf), "OK: PIN BT CAMBIADO A %lu (Persiste. Se aplica al reiniciar)", (unsigned long)pin);
         enqueueResponse(replyDest, replyChannel, respBuf, true, false, hops);
     }
     else if (cmd == "stats") {
@@ -4535,7 +4693,9 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         snprintf(buf, sizeof(buf),
             "STATS (RAM):\nCPU: min %.1fC / max %.1fC (act %.1fC)\nBat Min: %dmV (act %dmV)\nPkts: RX %lu / TX %lu / Rout %lu\nAutoFav: %d activos",
             minT, maxT, curTemp, minB, curBat,
-            (unsigned long)statsRxPackets, (unsigned long)statsTxPackets, (unsigned long)statsRoutedPackets,
+            (unsigned long)statsRxPackets,
+            (unsigned long)(RadioLibInterface::instance ? RadioLibInterface::instance->txGood : 0),
+            (unsigned long)statsRoutedPackets,
             prefs.autoFavCount);
         enqueueResponse(replyDest, replyChannel, buf, true, false, hops);
     }
@@ -4544,9 +4704,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         while (!arg.empty() && arg.front() == ' ') arg.erase(0, 1);
         uint8_t secs = 10;
         if (!arg.empty()) {
-            secs = (uint8_t)atoi(arg.c_str());
-            if (secs < 5) secs = 5;
-            if (secs > 30) secs = 30;
+            const long v = navaNumArg(arg);
+            secs = (uint8_t)(v < 5 ? 5 : v > 30 ? 30 : v);
         }
         testTxCountRemaining = secs;
         testTxNextMs = millis();
@@ -4560,9 +4719,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         while (!arg.empty() && arg.front() == ' ') arg.erase(0, 1);
         uint8_t lines = 10;
         if (!arg.empty()) {
-            lines = (uint8_t)atoi(arg.c_str());
-            if (lines < 1) lines = 1;
-            if (lines > 15) lines = 15;
+            const long v = navaNumArg(arg);
+            lines = (uint8_t)(v < 1 ? 1 : v > 15 ? 15 : v);
         }
         if (ramLogCount == 0) {
             enqueueResponse(replyDest, replyChannel, "LOG RAM: VACIO", true, false, hops);
@@ -4638,15 +4796,33 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 enqueueResponse(replyDest, replyChannel, usageAndState("fav"), true, false, hops);
                 return;
             }
+            while (!targetStr.empty() && targetStr.back() == ' ') targetStr.pop_back();
+            // Ahora un ID crea una entrada: hay que exigir que sea hexadecimal completo, no "lo que strtoul entienda".
+            if (targetStr.length() > 8 || targetStr.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) {
+                enqueueResponse(replyDest, replyChannel, "ERR: ID NO VALIDO (Uso: fav add !a1b2c3d4)", true, false, hops);
+                return;
+            }
             uint32_t targetId = strtoul(targetStr.c_str(), NULL, 16);
-            meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(targetId);
-            if (node) {
+            // DECISION DEL PROYECTO, NO QUITAR: el nodo NO tiene que estar en la NodeDB (mallas grandes).
+            const bool conocido = nodeDB->getMeshNode(targetId) != nullptr;
+            switch (nodeDB->addFavoriteById(targetId)) {
+            case NodeDB::FavoriteResult::OK:
                 removeAutoFav(targetId);
-                nodeInfoLiteSetBit(node, NODEINFO_BITFIELD_IS_FAVORITE_MASK, true);
                 nodeDB->saveToDisk(SEGMENT_NODEDATABASE);
-                enqueueResponse(replyDest, replyChannel, "OK: FAVORITO MANUAL GUARDADO", true, false, hops);
-            } else {
-                enqueueResponse(replyDest, replyChannel, "NODO NO EXISTE EN TABLA RAM", true, false, hops);
+                enqueueResponse(replyDest, replyChannel,
+                                conocido ? "OK: FAVORITO MANUAL GUARDADO" : "OK: FAVORITO MANUAL GUARDADO (nodo aun no oido)", true,
+                                false, hops);
+                break;
+            case NodeDB::FavoriteResult::InvalidId:
+                enqueueResponse(replyDest, replyChannel, "ERR: ID NO VALIDO O ES ESTE NODO", true, false, hops);
+                break;
+            case NodeDB::FavoriteResult::OrphanLimit:
+                enqueueResponse(replyDest, replyChannel, "ERR: YA HAY 10 FAVORITOS SIN OIR. Borra alguno con fav rm", true, false,
+                                hops);
+                break;
+            case NodeDB::FavoriteResult::ProtectedLimit:
+                enqueueResponse(replyDest, replyChannel, "ERR: TABLA LLENA DE NODOS PROTEGIDOS", true, false, hops);
+                break;
             }
         }
         else if (sub.rfind("rm", 0) == 0) {
@@ -4656,7 +4832,11 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 enqueueResponse(replyDest, replyChannel, usageAndState("fav"), true, false, hops);
                 return;
             }
-            uint32_t targetId = strtoul(targetStr.c_str(), NULL, 16);
+            uint32_t targetId = 0;
+            if (!navaNodeIdArg(targetStr, targetId)) {
+                enqueueResponse(replyDest, replyChannel, "ERR: ID NO VALIDO (Ej: !a1b2c3d4)", true, false, hops);
+                return;
+            }
             meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(targetId);
             if (node) {
                 nodeInfoLiteSetBit(node, NODEINFO_BITFIELD_IS_FAVORITE_MASK, false);
@@ -4677,7 +4857,10 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                     found = true;
                     char fBuf[80];
                     const char *tag = isAutoFav(node->num) ? "[AUTO]" : "[MAN]";
-                    snprintf(fBuf, sizeof(fBuf), "!%08x %s (S:%d)\n", (unsigned int)node->num, tag, node->hops_away);
+                    if (node->has_hops_away)
+                        snprintf(fBuf, sizeof(fBuf), "!%08x %s (S:%d)\n", (unsigned int)node->num, tag, node->hops_away);
+                    else // anadido por ID y aun sin oir: no son "0 saltos"
+                        snprintf(fBuf, sizeof(fBuf), "!%08x %s (S:?)\n", (unsigned int)node->num, tag);
                     favList += fBuf;
                 }
             }
@@ -4698,7 +4881,19 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 enqueueResponse(replyDest, replyChannel, usageAndState("ign"), true, false, hops);
                 return;
             }
-            uint32_t targetId = strtoul(targetStr.c_str(), NULL, 16);
+            uint32_t targetId = 0;
+            if (!navaNodeIdArg(targetStr, targetId)) {
+                enqueueResponse(replyDest, replyChannel, "ERR: ID NO VALIDO (Ej: !a1b2c3d4)", true, false, hops);
+                return;
+            }
+            if (targetId == nodeDB->getNodeNum()) {
+                enqueueResponse(replyDest, replyChannel, "ERR: ES ESTE NODO", true, false, hops);
+                return;
+            }
+            if (!isNodeIgnored(targetId) && prefs.ignoredCount >= 8) {
+                enqueueResponse(replyDest, replyChannel, "ERR: LISTA NEGRA LLENA (8). Quita alguno con ign rm", true, false, hops);
+                return;
+            }
             meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(targetId);
             if (node) {
                 nodeInfoLiteSetBit(node, NODEINFO_BITFIELD_IS_IGNORED_MASK, true);
@@ -4716,10 +4911,15 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 enqueueResponse(replyDest, replyChannel, usageAndState("ign"), true, false, hops);
                 return;
             }
-            uint32_t targetId = strtoul(targetStr.c_str(), NULL, 16);
+            uint32_t targetId = 0;
+            if (!navaNodeIdArg(targetStr, targetId)) {
+                enqueueResponse(replyDest, replyChannel, "ERR: ID NO VALIDO (Ej: !a1b2c3d4)", true, false, hops);
+                return;
+            }
             meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(targetId);
-            if (node) {
+            if (node && nodeInfoLiteIsIgnored(node)) { // la marca tambien se graba: sin esto volvia al reiniciar
                 nodeInfoLiteSetBit(node, NODEINFO_BITFIELD_IS_IGNORED_MASK, false);
+                nodeDB->saveToDisk(SEGMENT_NODEDATABASE);
             }
             if (removeIgnoredNode(targetId)) {
                 enqueueResponse(replyDest, replyChannel, "OK: NODO DESBLOQUEADO (Persiste)", true, false, hops);
@@ -4729,6 +4929,15 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         }
         else if (sub == "clear") {
             clearIgnoredNodes();
+            bool marcados = false;
+            for (size_t i = 0; i < nodeDB->getNumMeshNodes(); i++) {
+                const meshtastic_NodeInfoLite *n = nodeDB->getMeshNodeByIndex(i);
+                if (n && nodeInfoLiteIsIgnored(n)) { // el router descarta tambien por esta marca
+                    nodeInfoLiteSetBit(nodeDB->getMeshNode(n->num), NODEINFO_BITFIELD_IS_IGNORED_MASK, false);
+                    marcados = true;
+                }
+            }
+            if (marcados) nodeDB->saveToDisk(SEGMENT_NODEDATABASE);
             enqueueResponse(replyDest, replyChannel, "OK: LISTA NEGRA BORRADA POR COMPLETO", true, false, hops);
         }
         else if (sub == "ls") {
@@ -4769,6 +4978,11 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             prefs.vbat_cutoff = 3400;
             prefs.vwake_level = 3;
         } else if (arg == "sodium") {
+#if defined(HELTEC_T114)
+            // Su LPCOMP fijo despierta a ~4.04 V y el sodio lleno da 3.95 V: dormiria para siempre.
+            enqueueResponse(replyDest, replyChannel, "ERR: SODIUM NO COMPATIBLE, UMBRAL LPCOMP FIJO (4.04 V)", true, false, hops);
+            return;
+#endif
             // NAVARICO-V6 (cambio B): valores nuevos 3000/5. Ver installSurvivalBaseline() para el
             // porque (con 2600/1 el LPCOMP no tiene flanco de subida y el nodo no despierta nunca).
             // Van en CUATRO sitios a proposito; este es solo uno.
@@ -4805,7 +5019,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, usageAndState("set_vbat"), true, false, hops);
             return;
         }
-        uint16_t val = atoi(arg.c_str());
+        const long val = navaNumArg(arg);
         if (val < 2400 || val > 3600) {
             enqueueResponse(replyDest, replyChannel, "ERR: RANGO INVALIDO (2400-3600 mV)", true, false, hops);
             return;
@@ -4833,7 +5047,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 return;
             }
         }
-        prefs.vbat_cutoff = val;
+        prefs.vbat_cutoff = (uint16_t)val;
         saveResiliencePrefs();
         power->updateOcvCurve(prefs.vbat_cutoff);
         enqueueResponse(replyDest, replyChannel, "OK: CORTE VBAT APLICADO (Persiste. ROLLBACK SOLO: nrf erase)", true, false, hops);
@@ -4849,7 +5063,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, usageAndState("set_vwake"), true, false, hops);
             return;
         }
-        uint8_t lvl = atoi(arg.c_str());
+        const long lvl = navaNumArg(arg);
         if (lvl < 1 || lvl > 5) {
             enqueueResponse(replyDest, replyChannel, "ERR: NIVEL INVALIDO (1-5)", true, false, hops);
             return;
@@ -4862,23 +5076,24 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         // nivel", que en esas placas no habria cambiado nada.
         // Se usa navaGetLpcompWakeMv(), que es UNICO accesor que ya resuelve las placas fijas.
         // El nivel se valida aparte (1-5) y se guarda igual: en las de umbral variable si manda.
-        const uint16_t wakeMv = navaGetLpcompWakeMv();
+        // El umbral del nivel PEDIDO: con el del nivel actual se aceptaba un nivel que no despierta nunca.
+        const uint16_t wakeMv = navaLpcompWakeMvFor((uint8_t)lvl);
         if (wakeMv == 0) {
             enqueueResponse(replyDest, replyChannel, "ERR: ESTA PLACA NO TIENE DESPERTAR POR BATERIA", true, false, hops);
             return;
         }
-        if (wakeMv <= prefs.vbat_cutoff) {
+        if ((uint32_t)prefs.vbat_cutoff + 100 > wakeMv) { // mismo margen que set_vbat
             char err[160];
             snprintf(err, sizeof(err),
-                     "ERR: DESPERTAR A %umV NO SUPERA EL CORTE (%umV). Baja el corte con set_vbat, o sube el "
+                     "ERR: DESPERTAR A %umV NO SUPERA EN 100 EL CORTE (%umV). Baja el corte con set_vbat, o sube el "
                      "nivel de despertar",
                      (unsigned)wakeMv, (unsigned int)prefs.vbat_cutoff);
             enqueueResponse(replyDest, replyChannel, err, true, false, hops);
             return;
         }
-        prefs.vwake_level = lvl;
+        prefs.vwake_level = (uint8_t)lvl;
         saveResiliencePrefs();
-        currentWakeLevel = lvl;
+        currentWakeLevel = (uint8_t)lvl;
         enqueueResponse(replyDest, replyChannel, "OK: NIVEL VWAKE APLICADO (Persiste. ROLLBACK SOLO: nrf erase)", true, false, hops);
     }
     else if (cmd.rfind("storm", 0) == 0) {
@@ -4902,7 +5117,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         } else if (arg.empty()) {
             enqueueResponse(replyDest, replyChannel, usageAndState("storm"), true, false, hops);
         } else {
-            uint32_t hours = atoi(arg.c_str());
+            const long hours = navaNumArg(arg);
             if (hours >= 1 && hours <= 720) {
                 stormSeconds = hours * 3600;
                 char sBuf[80];
@@ -4927,6 +5142,11 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         preRebootArmed = false;
     }
     else if (cmd == "txon") {
+        if (deferredAction == NAVA_DEFERRED_TXOFF) { // un txoff aun armado apagaba la radio despues del OK
+            deferredAction = NAVA_DEFERRED_NONE;
+            preRebootArmed = false;
+            clearPendingAction();
+        }
         config.lora.tx_enabled = true;
         prefs.tx_disabled = 0;
         saveResiliencePrefs();
@@ -4972,7 +5192,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
     }
     else if (cmd == "bell") {
         playComboTune();
-        enqueueResponse(replyDest, replyChannel, "OK: TONO DE ALARMA EMITIDO", true, false, hops);
+        enqueueResponse(replyDest, replyChannel, config.device.buzzer_gpio ? "OK: TONO DE ALARMA EMITIDO" : "ERR: ESTA PLACA NO TIENE ZUMBADOR", true, false, hops);
     }
     else if (cmd == "pos") {
         // NAVARICO-V6 (24/09/2026): 2.8 hizo la POSICION opt-in por canal y con precision 0
@@ -4993,12 +5213,23 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             if (posPrec == 0) {
                 posPrec = NAVA_POS_PRECISION_FORZADA;
             }
-            positionModule->sendOurPosition(NODENUM_BROADCAST, true, posChan, posPrec);
+            // 2.8.1: sendOurPosition() devuelve SI el router acepto el paquete. Antes se ignoraba y
+            // este comando respondia "OK" aunque no saliera nada (sin posicion fresca desde el
+            // arranque, cola de TX llena o corte por duty cycle). Un comando que miente es peor que
+            // uno que falla: el operador se queda esperando una posicion que nunca llega.
+            const bool posEnviada = positionModule->sendOurPosition(NODENUM_BROADCAST, true, posChan, posPrec);
             char posBuf[150];
-            snprintf(posBuf, sizeof(posBuf),
-                     "OK: POSICION ENVIADA (canal %u, precision %u). Si el canal no tiene posicion "
-                     "activada se usa precision 14 por defecto",
-                     (unsigned)posChan, (unsigned)posPrec);
+            if (posEnviada) {
+                snprintf(posBuf, sizeof(posBuf),
+                         "OK: POSICION ENVIADA (canal %u, precision %u). Si el canal no tiene posicion "
+                         "activada se usa precision 14 por defecto",
+                         (unsigned)posChan, (unsigned)posPrec);
+            } else {
+                snprintf(posBuf, sizeof(posBuf),
+                         "ERR: NO SE ENVIO (canal %u, precision %u): sin posicion fresca desde el arranque, "
+                         "cola de TX llena o corte por duty cycle",
+                         (unsigned)posChan, (unsigned)posPrec);
+            }
             enqueueResponse(replyDest, replyChannel, posBuf, true, false, hops);
         } else {
             enqueueResponse(replyDest, replyChannel, "ERR: MODULO POSICION NO ACTIVO", true, false, hops);
@@ -5006,8 +5237,12 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
     }
     else if (cmd == "nodeinfo") {
         if (nodeInfoModule) {
-            nodeInfoModule->sendOurNodeInfo(NODENUM_BROADCAST);
-            enqueueResponse(replyDest, replyChannel, "OK: NODEINFO ENVIADO", true, false, hops);
+            // 2.8.1: sendOurNodeInfo() tambien devuelve si el envio salio. Mismo motivo que en `pos`.
+            if (nodeInfoModule->sendOurNodeInfo(NODENUM_BROADCAST))
+                enqueueResponse(replyDest, replyChannel, "OK: NODEINFO ENVIADO", true, false, hops);
+            else
+                enqueueResponse(replyDest, replyChannel,
+                                "ERR: NO SE ENVIO LA BALIZA (cola de TX llena o corte por duty cycle)", true, false, hops);
         } else {
             enqueueResponse(replyDest, replyChannel, "ERR: MODULO NODEINFO NO ACTIVO", true, false, hops);
         }
@@ -5015,8 +5250,9 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
     else if (cmd == "sendtel") {
 #if !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
         if (environmentTelemetryModule) {
-            environmentTelemetryModule->sendTelemetry(NODENUM_BROADCAST);
-            enqueueResponse(replyDest, replyChannel, "OK: TELEMETRIA AMBIENTAL ENVIADA", true, false, hops);
+            const bool sent = environmentTelemetryModule->sendTelemetry(NODENUM_BROADCAST);
+            enqueueResponse(replyDest, replyChannel, sent ? "OK: TELEMETRIA AMBIENTAL ENVIADA" : "ERR: SIN LECTURA DE SENSORES, NO SE ENVIO",
+                            true, false, hops);
         } else {
             enqueueResponse(replyDest, replyChannel, "ERR: TELEMETRIA NO ACTIVA", true, false, hops);
         }
@@ -5049,6 +5285,10 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         if (q1 != std::string::npos && q2 != std::string::npos && q3 != std::string::npos && q4 != std::string::npos) {
             std::string longN = arg.substr(q1 + 1, q2 - q1 - 1);
             std::string shortN = arg.substr(q3 + 1, q4 - q3 - 1);
+            if (longN.empty() || shortN.empty()) {
+                enqueueResponse(replyDest, replyChannel, "ERR: EL NOMBRE NO PUEDE IR VACIO", true, false, hops);
+                return;
+            }
             strncpy(owner.long_name, longN.c_str(), sizeof(owner.long_name) - 1);
             strncpy(owner.short_name, shortN.c_str(), sizeof(owner.short_name) - 1);
             owner.long_name[sizeof(owner.long_name) - 1] = '\0';
@@ -5056,6 +5296,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             // NAVARICO-V6 (D7): mismo recorte que en el arranque. La 2.8 solo guarda 24 bytes de
             // nombre en el nodo; sin esto, un set_name largo rompe el empaquetado de NodeInfo.
             clampLongName(owner.long_name);
+            sanitizeUtf8(owner.short_name, sizeof(owner.short_name)); // el recorte a 4 bytes puede partir una tilde
 
             // Guardar en resilience.bin como hardcodeo persistente:
             strncpy(prefs.custom_long_name, owner.long_name, sizeof(prefs.custom_long_name) - 1);
@@ -5168,6 +5409,8 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             return;
         }
         strncpy(config.device.tzdef, arg.c_str(), sizeof(config.device.tzdef) - 1);
+        setenv("TZ", config.device.tzdef, 1);
+        tzset();
         nodeDB->saveToDisk(SEGMENT_CONFIG);
         enqueueResponse(replyDest, replyChannel, "OK: ZONA HORARIA APLICADA", true, false, hops);
     }
@@ -5178,9 +5421,9 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             enqueueResponse(replyDest, replyChannel, usageAndState("set_hops"), true, false, hops);
             return;
         }
-        uint8_t h = atoi(arg.c_str());
+        const long h = navaNumArg(arg);
         if (h >= 1 && h <= 7) {
-            config.lora.hop_limit = h;
+            config.lora.hop_limit = (uint8_t)h;
             nodeDB->saveToDisk(SEGMENT_CONFIG);
             enqueueResponse(replyDest, replyChannel, "OK: LIMITE DE SALTOS APLICADO", true, false, hops);
         } else {
@@ -5282,17 +5525,19 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         for (int i = (int)total - 1; i >= 0; i--) {
             const meshtastic_NodeInfoLite *node = nodeDB->getMeshNodeByIndex(i);
             if (node && !nodeInfoLiteIsFavorite(node) && !nodeDB->isAdminNode(*node) && node->num != nodeDB->getNodeNum()) {
-                nodeDB->removeNodeByNum(node->num);
+                nodeDB->removeNodeByNum(node->num, false);
                 purged++;
             }
         }
+        if (purged) nodeDB->saveToDisk(SEGMENT_NODEDATABASE); // UNA escritura, no una por nodo
         char bBuf[80];
         snprintf(bBuf, sizeof(bBuf), "OK: %u NODOS EXPULSADOS DE RAM", (unsigned int)purged);
         enqueueResponse(replyDest, replyChannel, bBuf, true, false, hops);
     }
     else if (cmd == "db_clear") {
-        nodeDB->resetNodes();
-        enqueueResponse(replyDest, replyChannel, "OK: BASE DE DATOS PURGADA POR COMPLETO", true, false, hops);
+        // Se borra tras vaciar la cola: antes se perdia la clave del admin y la respuesta no iba cifrada.
+        dbClearPending = true;
+        enqueueResponse(replyDest, replyChannel, "OK: BASE DE DATOS: SE PURGA POR COMPLETO", true, false, hops);
     }
     else if (cmd == "reboot") {
         enqueueResponse(replyDest, replyChannel, "OK: REINICIANDO (tras vaciar cola...)", true, false, hops);
@@ -5397,8 +5642,11 @@ int32_t NavaCLIModule::runOnce()
     // (radio y cola de respuestas) cuando la orden se re-arme y se ejecute.
     if (!pendingLoaded) {
         pendingLoaded = true;
+        navaRelay::load();
         loadPendingAction();
     }
+
+    relayTick();
 
     // V2: reconciliar el listado persistente de auto-favoritos con los routers directos
     reconcileAutoFavs();
@@ -5418,7 +5666,8 @@ int32_t NavaCLIModule::runOnce()
 #endif
 
     // Ráfaga periódica de prueba RF (test_tx)
-    if (testTxCountRemaining > 0 && (int32_t)(millis() - testTxNextMs) >= 0) {
+    // Con la cola vacia: si no, cada baliza espera los 12 s entre fragmentos y no salia 1 por segundo
+    if (testTxCountRemaining > 0 && responseQueue.empty() && (int32_t)(millis() - testTxNextMs) >= 0) {
         uint8_t targetChan = prefs.cliChannelSlot;
         if (targetChan < 1 || targetChan > 7) targetChan = 1;
         enqueueResponse(NODENUM_BROADCAST, targetChan, "TEST TX BEACON", true, true);
@@ -5645,7 +5894,6 @@ int32_t NavaCLIModule::runOnce()
             reply->to = response.dest;
             reply->channel = response.channel;
             reply->want_ack = false;
-            statsTxPackets++;
             service->sendToMesh(reply, RX_SRC_LOCAL, true);
         }
 
@@ -5658,6 +5906,11 @@ int32_t NavaCLIModule::runOnce()
         }
     }
 
+    if (dbClearPending && responseQueue.empty()) {
+        dbClearPending = false;
+        nodeDB->resetNodes();
+    }
+
     // NAVARICO V5: Protocolo de Pánico - Cuenta atrás y emisión periódica de pulsos
     if (prefs.panic_active == 1) {
         int32_t remSecs = (int32_t)(prefs.panic_target_time_ms - millis()) / 1000;
@@ -5666,7 +5919,7 @@ int32_t NavaCLIModule::runOnce()
             // Fix I15 (29/08): discriminar por el use_preset persistido (el enum LONG_FAST=0
             // rompia el discriminador por panic_target_preset != 0)
             if (prefs.panic_use_preset == 1) {
-                canonicalizeLoraForPreset((meshtastic_Config_LoRaConfig_ModemPreset)prefs.panic_target_preset);
+                canonicalizeLoraForPreset((meshtastic_Config_LoRaConfig_ModemPreset)prefs.panic_target_preset, true);
             } else {
                 prefs.lora_use_preset = 0;
                 prefs.lora_bandwidth = prefs.panic_target_bw;
@@ -5682,6 +5935,10 @@ int32_t NavaCLIModule::runOnce()
                 config.lora.channel_num = prefs.panic_target_slot;
             }
             prefs.lora_configured = 1;
+            if (panicDutySaved) {
+                config.lora.override_duty_cycle = panicDutyPrev;
+                panicDutySaved = false;
+            }
             prefs.panic_active = 0;
             prefs.panic_target_time_ms = 0;
             prefs.panic_last_pulse_ms = 0;
@@ -5789,13 +6046,14 @@ int32_t NavaCLIModule::runOnce()
                 return 1000;
             case NAVA_DEFERRED_FACTORY_RESET:
                 LOG_INFO("Ejecutando factory reset diferido...");
-                nodeDB->factoryReset(true);
+                nodeDB->factoryReset(false); // conserva el par PKI: solo wipe cambia la identidad
                 navaPrepareRadioForReboot(); // Fix I16bis (29/08)
                 consumePendingAndReboot(); // consume la orden y arma el reinicio, siempre juntos
                 return 1000;
             case NAVA_DEFERRED_FULL_RESET:
                 LOG_INFO("Ejecutando full reset diferido (PKI conservado)...");
                 navaFullResetKeepKeys();
+                navaRelay::reset();
                 nodeDB->factoryReset(false);
                 navaPrepareRadioForReboot(); // Fix I16bis (29/08)
                 consumePendingAndReboot(); // consume la orden y arma el reinicio, siempre juntos
@@ -5803,6 +6061,7 @@ int32_t NavaCLIModule::runOnce()
             case NAVA_DEFERRED_WIPE:
                 LOG_INFO("Ejecutando wipe diferido (nuevo par PKI)...");
                 FSCom.remove("/resilience.bin");
+                navaRelay::reset();
                 nodeDB->factoryReset(true);
                 navaPrepareRadioForReboot(); // Fix I16bis (29/08)
                 consumePendingAndReboot(); // consume la orden y arma el reinicio, siempre juntos
@@ -5851,16 +6110,23 @@ int32_t NavaCLIModule::runOnce()
     }
 
     if (sleepPending && responseQueue.empty() && (int32_t)(millis() - sleepTime) >= 0) {
+        // La 2.8 veta el sueno profundo mientras haya un paquete en el aire (la V5.3.1 no lo hacia). Esperar
+        // dentro de doDeepSleep() bloquea este planificador, que es quien procesa el fin de TX: el veto no se
+        // levantaba nunca y a los 30 s un assert REINICIABA el nodo en vez de dormirlo. Se espera aqui, sin
+        // bloquear y con tope; por eso doDeepSleep() va con skipPreflight.
+        if (!doPreflightSleep(true) && (int32_t)(millis() - sleepTime) < 15000)
+            return 100;
         LOG_INFO("Entering battery sleep after status message");
         sleepPending = false;
-        doDeepSleep(portMAX_DELAY, false, true);
+        doDeepSleep(portMAX_DELAY, true, true);
         return 1000;
     }
     if (sleepPending) {
         return 1000;
     }
 
-    if (testTxCountRemaining > 0 || tracePending || preRebootArmed || prefs.panic_active != 0) {
+    if (testTxCountRemaining > 0 || tracePending || preRebootArmed || prefs.panic_active != 0 || traceAwaiting ||
+        dbClearPending || navaRelay::scanRunning() || !responseQueue.empty()) {
         return 1000;
     }
 
@@ -5938,7 +6204,7 @@ std::string NavaCLIModule::helpForCommand(const std::string &topic)
         return "navadmin_mute: Deja de atender comandos y respuestas en el Canal 1 publico (el reenvio no se "
                "toca). Sin efecto si tu consola es el canal 1. Uso: /nava navadmin_mute [on|off]";
     else if (topic == "ch_reset")
-        return "ch_reset: Restaura configuracion de fabrica de canales (Navadmin Slot 1). Uso: /nava ch_reset";
+        return "ch_reset: Borra los canales 2-7 y repone Navadmin (Slot 1). No toca el canal 0. Uso: /nava ch_reset";
     else if (topic == "ch_mqtt")
         return "ch_mqtt: Configura la compuerta MQTT por canal. Uso: /nava ch_mqtt <slot 0-7> [up|down|both|off]";
     else if (topic == "set_ok_to_mqtt")
@@ -5976,7 +6242,7 @@ std::string NavaCLIModule::helpForCommand(const std::string &topic)
     else if (topic == "log")
         return "log: Muestra las ultimas lineas del buffer circular de eventos en RAM. Uso: /nava log [lineas]";
     else if (topic == "fav")
-        return "fav: Favoritos (bypass de saltos). Uso: /nava fav add !ID | fav rm !ID | fav ls | fav auto [on|off]";
+        return "fav: Favoritos (bypass de saltos). Vale cualquier ID, aunque no este en la tabla. Uso: /nava fav add !ID | fav rm !ID | fav ls | fav auto [on|off]";
     else if (topic == "ign")
         return "ign: Bloquea/desbloquea nodos (spam/sabotaje). Uso: /nava ign add !ID | ign rm !ID | ign ls";
     else if (topic == "set_chem")
@@ -6032,7 +6298,7 @@ std::string NavaCLIModule::helpForCommand(const std::string &topic)
     else if (topic == "reboot")
         return "reboot: Programa un reinicio limpio del nodo (tras vaciar cola). Uso: /nava reboot";
     else if (topic == "factory_reset")
-        return "factory_reset: Formateo remoto de emergencia. Uso: /nava factory_reset";
+        return "factory_reset: Formateo de emergencia (conserva las claves del nodo). Uso: /nava factory_reset";
     else if (topic == "full_reset")
         return "full_reset: Reset completo (config + semi-persistentes) conservando PKI y bonds BLE. Uso: /nava full_reset CONFIRM";
     else if (topic == "wipe")
@@ -6054,6 +6320,8 @@ std::string NavaCLIModule::helpForCommand(const std::string &topic)
 std::string NavaCLIModule::usageAndState(const std::string &topic)
 {
     char buf[220];
+    if (isRelayCommand(topic))
+        return relayHelp(topic);
     if (topic == "ch_set") {
         return "USO: ch_set <slot 0|2-7> <nombre> <psk_base64>\nEj: ch_set 0 LongFast AQ==\nEj: ch_set 2 Privada AQ==\nEj: ch_set 2 MiMalla K8RUGJs...==";
     }
@@ -6246,7 +6514,7 @@ std::string NavaCLIModule::usageAndState(const std::string &topic)
         return buf;
     }
     if (topic == "set_preset") {
-        snprintf(buf, sizeof(buf), "PRESET ACT: %s. USO: set_preset [long_fast|medium_fast|short_fast|long_slow|short_slow|medium_slow|long_moderate|short_turbo]", config.lora.use_preset ? "PRESET" : "CUSTOM");
+        snprintf(buf, sizeof(buf), "PRESET ACT: %s. USO: set_preset [long_fast|medium_fast|short_fast|long_slow|short_slow|medium_slow|long_moderate|short_turbo]", DisplayFormatters::getModemPresetDisplayName(config.lora.modem_preset, false, config.lora.use_preset));
         return buf;
     }
     if (topic == "set_lora" || topic == "set_freq") {

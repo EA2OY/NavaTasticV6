@@ -1,16 +1,16 @@
 ---
 title: "Manual de Administracion Remota /nava"
-subtitle: "NavaTastic V6 - Gestion remota integral de nodo y flota provincial"
+subtitle: "NavaTastic V6.1 - Gestion remota integral de nodo y flota provincial"
 author: "NavaTastic - EA2OY"
-date: "Septiembre 2026"
+date: "Diciembre 2026"
 colorlinks: true
 toc: true
 toc-title: "Indice"
 ---
 
-# Manual de Administración Remota NavaTastic — NavaTastic V6
+# Manual de Administración Remota NavaTastic — NavaTastic V6.1
 
-> **NavaTastic V6** es la versión construida sobre **Meshtastic 2.8.0** (la V5.3.1 iba sobre 2.7.26).
+> **NavaTastic V6.1** es la versión construida sobre **Meshtastic 2.8.3** (la V5.3.1 iba sobre 2.7.26).
 > Los comandos son **los mismos** y funcionan igual; lo que cambia respecto a la V5.3.1 está marcado en
 > este manual como **[Novedad V6]**. Hay dos diferencias que conviene saber desde el principio:
 >
@@ -41,9 +41,6 @@ toc-title: "Indice"
 > - **Apagar de verdad**: poner a **0** un intervalo de posición, presencia o telemetría **apaga** esa
 >   emisión (antes el 0 se convertía en el valor por defecto y seguía emitiendo). Se vuelve a encender
 >   escribiendo un intervalo. Ojo: la App usa el 0 con el significado antiguo (ver el apartado 12).
-> - **Batería agotada**: si la batería baja por debajo del umbral en que el nodo deja de detectarla (el
->   corte menos 500 mV), antes se quedaba transmitiendo hasta apagarse de golpe; ahora **se duerme** y
->   espera al sol, igual que con los demás umbrales.
 > - **Al aplicar un enlace se te avisa** si tu consola cambia de canal, si el canal principal va con la
 >   clave pública de fábrica, o si el enlace no cabe en un mensaje de radio (ese aviso lo da `ch_url all`, el nodo que GENERA el espejo, no el que lo aplica) (y entonces hay que
 >   aplicarlo por USB o con menos canales).
@@ -87,7 +84,7 @@ toc-title: "Indice"
 
 > **ADENDA 25/08/2026 — NAVATASTIC V5 (v4.3.4)**:
 > - **Sincronización Bidireccional Transparente de la App Oficial**: Los 12 ajustes cotidianos modificados desde la App Oficial de Meshtastic (rol, OK to MQTT, intervalos de telemetría/presencia/posición, posición fija, canales 0-7, LoRa preset/frecuencia, PIN BLE, ignorados y claves admin) se sincronizan automáticamente y sin fricción con el respaldo interno del nodo, eliminando cualquier reversión no deseada al reiniciar.
-> - **Respuestas adaptadas a la distancia y Traceroute desacoplado**: espera proporcional a los saltos en mensajes directos (0,3 s a 3,5 s) con dispersión aleatoria en el canal público (5 a 13 s), y sonda de `traceroute` lanzada 8 s después del acuse de texto.
+> - **Respuestas adaptadas a la distancia y Traceroute desacoplado**: espera proporcional a los saltos en mensajes directos (0,5 a 8 s, hasta 20 s con el canal cargado) con dispersión aleatoria en el canal público (5 a 13 s), y sonda de `traceroute` lanzada 8 s después del acuse de texto.
 > - **Ventana de Gracia Pre-Reinicio de 6s**: margen de seguridad tras vaciar la cola de transmisión antes de cualquier reinicio o reset.
 > - **Persistencia LoRa (Estándar/Custom) y Canal 0 Primario**: gestión integral con los comandos `set_preset`, `set_lora`, `set_freq` y `ch_set 0`.
 > - **Protocolo "Botón del Pánico"**: evacuación de emergencia simultánea de la malla con `panic` y consolidación con `panic_ok`.
@@ -103,7 +100,7 @@ Documento oficial del proyecto NavaTastic. Manual de operación de los comandos 
   - **Broadcast Masivo (sin `!ID`)**: Únicamente los 7 comandos ligeros de sondeo de 1 línea (`ping`, `status`, `bat`, `power`, `env`, `channel`, `noise`) con True Random Jitter (5 a 13s). Menús pesados y respuestas largas se silencian para evitar colisiones.
   - **Broadcast Dirigido (con `!ID` o `@grupo`)**: Permite diagnósticos individuales (`stats`, `log`, `ch_ls`, `help`, `peers`, `rxlog`, `afc`, `reset_reason`, `route`, `trace`).
   - **Prohibido en Navadmin**: cualquier comando de configuración (`set_url`, `set_preset`, `set_pin`, `set_role`...), el pánico (`panic`, `panic_ok`) y los destructivos (`wipe`, `factory_reset`, `full_reset`, `reboot`...). Todo eso solo por DM cifrado o canal privado.
-- **Canal Privado de Flota (Slots 2..7 con CLI redirigida y clave propia)**: Permite órdenes en lote seguras (el cifrado del canal es la credencial) para gestión uniforme de la flota: `set_pin`, `set_mqtt`, `set_ok_to_mqtt`, `set_telem_tx`, `set_nodeinfo_tx`, `set_pos_tx`, `set_tz`, `set_hops`, `sleepmsg`, `ign add/del`, `db_purge`, `db_clear`, `panic`, `panic_ok`. **NO en lote** (exigen `!ID` o DM): configuración física por nodo (`set_preset`, `set_url` — desalineación de malla —, `set_txpower`, `set_chem`, `set_vbat`, `set_vwake`), identidad/topología (`set_name`, `set_role`, `set_pos`, `fav`, `set_cli_chan`, `ch_*`), los que cortan la propagación (`mute`, `storm`, `txoff`, `txon`) y los nucleares (`wipe`, `factory_reset`, `full_reset`, `keys_clear`).
+- **Canal Privado de Flota (Slots 2..7 con CLI redirigida y clave propia)**: Permite órdenes en lote seguras (el cifrado del canal es la credencial) para gestión uniforme de la flota: `set_pin`, `set_mqtt`, `set_ok_to_mqtt`, `set_telem_tx`, `set_nodeinfo_tx`, `set_pos_tx`, `set_tz`, `set_hops`, `sleepmsg`, `ign add/del`, `db_purge`, `db_clear`, `panic`, `panic_ok`. **NO en lote** (exigen `!ID` o DM; desde V6.1 un `@grupo` **no** vale): configuración física por nodo (`set_preset`, `set_url` — desalineación de malla —, `set_txpower`, `set_chem`, `set_vbat`, `set_vwake`), identidad/topología (`set_name`, `set_role`, `set_pos`, `fav`, `set_cli_chan`, `ch_*`), los que cortan la propagación (`mute`, `storm`, `txoff`, `txon`), los que emiten o enseñan claves (`msg`, `bell`, `admin_ls`, `keys_ls`) y los nucleares (`wipe`, `factory_reset`, `full_reset`, `keys_clear`).
 - **Solo por DM Privado Cifrado (PKI Curve25519)**: Acceso al 100% de la funcionalidad, configuración de canales (`ch_*`), capa física LoRa (`set_preset`, `set_url`), claves admin y evacuación de pánico. Exige firma criptográfica de `admin_key[0..2]` (el bit de admin solo se concede tras el primer DM descifrado con éxito).
 
 ---
@@ -111,7 +108,7 @@ Documento oficial del proyecto NavaTastic. Manual de operación de los comandos 
 ## 📊 1. Diagnóstico y Telemetría (Permitidos en Canal Abierto y DM)
 
 - **`/nava ping`** — Respuesta de latencia con uptime y piso de ruido. Ej: `PONG: RN1 | SNR: 3.5 dB | Bat: 4120 mV | UP: 32d 4h | RUIDO: -120 dBm`. Rate-limit: 1 respuesta cada 10s por nodo.
-- **`/nava status`** — Salud de memoria: etiqueta de build NavaTastic (`NavaTastic V6 | fw 2.8.0…`), nodos RAM/80, favoritos **Manual/Auto reales** (hasta 32 auto-favoritos, persisten tras reinicio), huérfanos, estado Auto-Fav, tiempo activo y línea de energía (ADC + INA si presente). Si el nodo ha sufrido algún restablecimiento de fábrica, se indica al final como `FR:n` (n veces).
+- **`/nava status`** — Salud de memoria: etiqueta de build NavaTastic (`NavaTastic V6.1 | fw 2.8.3…`), nodos RAM/80, favoritos **Manual/Auto reales** (hasta 32 auto-favoritos, persisten tras reinicio), estado Auto-Fav y línea de energía (ADC + INA si presente). Si el nodo ha sufrido algún restablecimiento de fábrica, se indica al final como `FR:n` (n veces).
 - **`/nava power`** — Métricas de energía: ADC interno (mV) + sensor de potencia I2C (INA219: V, ±mA, CARGANDO/DESCARGANDO, mW).
 - **`/nava env`** — Batería, heap, temperatura CPU nRF52 y sensor ambiental I2C.
 - **`/nava channel`** — Uso de espectro (airtime % y TX %).
@@ -123,8 +120,8 @@ Documento oficial del proyecto NavaTastic. Manual de operación de los comandos 
 - **`/nava bat`** — Química activa, voltaje mV, % OCV y estado TX.
 - **`/nava stats`** — **[100% RAM]** Informe forense de extremos y tráfico: temperaturas CPU mín/máx/act, voltaje mín/act, paquetes RX/TX/Enrutados y conteo Auto-Fav. (Requiere `!ID` o DM).
 - **`/nava log [lineas]`** — **[100% RAM]** Muestra las últimas 1-15 entradas del buffer circular de eventos en memoria (boot, cortes, transiciones de ciclo solar y comandos ejecutados). (Requiere `!ID` o DM).
-- **`/nava route !ID`** — Saltos y SNR con que escucha al nodo. Si no está en la BD, lanza un TraceRoute automáticamente.
-- **`/nava trace !ID`** — **[Desacoplado en V5]** Responde inmediatamente con acuse de texto `OK: TRACEROUTE ENCOLADO. SONDA RF EN 8s...` y lanza la sonda RF 8 segundos después para evitar colisiones en mallas de alta latencia. **Desde V5.1 el resultado vuelve por el mismo canal por el que preguntaste**: ruta completa con los nodos recorridos y la señal de cada tramo, en ida (`IDA:`) y vuelta (`VUELTA:`), con nombres o `!xxxx`; si el destino no contesta en 60 s, recibes el aviso `TRACE: SIN RESPUESTA DEL DESTINO`.
+- **`/nava route !ID`** — Saltos, SNR y antigüedad del nodo según la tabla local. No emite nada: si el nodo no está en la tabla lo dice, y para sondearlo por radio está `trace`.
+- **`/nava trace !ID`** — **[Desacoplado en V5]** Responde inmediatamente con acuse de texto `OK: TRACEROUTE ENCOLADO. SONDA RF EN 8s...` y lanza la sonda RF 8 segundos después para evitar colisiones en mallas de alta latencia. **Desde V5.1 el resultado vuelve por el mismo canal por el que preguntaste**: ruta completa con los nodos recorridos y la señal de cada tramo, en ida (`IDA:`) y vuelta (`VUELTA:`), con nombres o `!xxxx`; si el destino no contesta en 90 s, recibes el aviso `TRACE: SIN RESPUESTA DEL DESTINO`.
 - **`/nava help`** — Glosario corto de comandos. (En DM o con `!ID`).
 - **`/nava help <comando>`** también: **`/nava <comando> ?`** / **`/nava <comando> help`** — Ayuda interactiva y estado actual del parámetro. Ej: `/nava help set_preset`, `/nava set_url ?`.
   - **[Novedad V6] En la Heltec T114 no hay tabla de ayuda.** Es la única placa que no cabe con el motor completo, así que se compila sin ella: `/nava help <comando>` contesta `<comando>: FALTA ARGUMENTO. CONSULTA EL MANUAL`. Los comandos, sus respuestas y sus mensajes de error **no cambian**: solo falta el texto explicativo. En la T114, este manual es la referencia.
@@ -135,7 +132,7 @@ Documento oficial del proyecto NavaTastic. Manual de operación de los comandos 
 ## 📻 2. Gestión de Canales, Frecuencias y Radio LoRa (SOLO DM PRIVADO CIFRADO)
 
 ### 2.1 Capa Física LoRa: Presets y Enlace de Red (V5 y V5.3)
-- **`/nava set_preset <nombre>`** — Aplica un preset LoRa estándar y asigna su slot de frecuencia por defecto. Aplica reinicio suave en 6 segundos para recalibrar el módem SX1262.
+- **`/nava set_preset <nombre>`** — Aplica un preset LoRa estándar y asigna su slot de frecuencia por defecto. **No toca el nombre ni la clave del canal 0** (desde V6.1; antes lo devolvía a `SFNarrow` con la clave pública). Aplica reinicio suave en 6 segundos para recalibrar el módem SX1262.
   - *Presets soportados*: `long_fast`, `medium_fast`, `short_fast`, `long_slow`, `short_slow`, `medium_slow`, `long_moderate`, `short_turbo`.
 - **`/nava set_url <enlace>`** — **[Novedad V5.3]** Aplica de una vez **el juego completo de canales y la parte de radio que define la red**, a partir de un enlace de meshtastic.org (el que genera la App al compartir canales, o el que produce `ch_url all`).
   - **Reemplaza**: el nodo queda como dice el enlace, y lo que no venga en él **se quita** (la respuesta dice cuántos canales se ponen y **cuáles se quitan**, con sus nombres).
@@ -155,9 +152,9 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 > 🛡️ **Seguridad (4.3.5)**: `panic` y `panic_ok` **solo funcionan por DM cifrado (PKI)** o por el **canal privado de flota** (Slots 2-7 con clave propia). Están **bloqueados en el canal público Navadmin** — solo quien posee la clave del canal privado o la clave privada de admin puede disparar una evacuación. La propagación entre repetidores se hace con pulsos cifrados por ese canal privado (los nodos sin la clave no pueden ni leerlos ni falsificarlos).
 
 - **`/nava panic <preset|sfnarrow> [minutos_aviso=10] [minutos_prueba=0]`** — Inicia la migración de toda la flota:
-  - `<preset|sfnarrow>`: Preset o velocidad destino (ej: `medium_fast`, `long_fast`, `sfnarrow`, etc.).
-  - `[minutos_aviso]` *(Opcional, por defecto 10)*: Tiempo que da a los repetidores para avisarse entre ellos por la montaña antes de cambiar a la vez. Durante el último minuto la red se silencia para que el salto sea limpio.
-  - `[minutos_prueba]` *(Opcional, por defecto 0)*: Tiempo de prueba con vuelta automática de seguridad:
+  - `<preset|sfnarrow>`: destino. Solo se admiten `sfnarrow`, `long_fast`, `medium_fast` y `short_fast`.
+  - `[minutos_aviso]` *(Opcional, por defecto 10; de 2 a 120)*: Tiempo que da a los repetidores para avisarse entre ellos por la montaña antes de cambiar a la vez. Durante el último minuto la red se silencia para que el salto sea limpio.
+  - `[minutos_prueba]` *(Opcional, por defecto 0; máximo 1440)*: Tiempo de prueba con vuelta automática de seguridad:
     - **Si pones `0` (Definitivo)**: Cambian y se quedan fijos en el nuevo preset para siempre.
     - **Si pones minutos (ej. `120` = 2 horas de prueba)**: Cambian de forma temporal. Si en 2 horas nadie confirma que todo va bien, **los repetidores vuelven solos automáticamente a la frecuencia de fábrica (SFNarrow)**.
 
@@ -180,6 +177,7 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 - **`/nava ch_ls`** — Lista los 8 slots de canales (0-7), indicando rol (`PRI`, `SEC`, `DIS`), marca de canal CLI activo (`*`), nombre, tipo de clave (`AES128`, `AES256`, `#1`, `DEF_PRI`) y compuerta MQTT (`U/D`, `U`, `D`, `-`).
 - **`/nava ch_set 0 <nombre> <psk_base64>`** — **[Novedad V5]** Configura de forma persistente el Canal 0 Primario (nombre y clave PSK) sin alterar la modulación física de la radio.
 - **`/nava ch_set <slot 2-7> <nombre> <psk_base64>`** — Configura y activa un canal secundario privado. La clave se decodifica en Base64 (1 byte índice, 16 bytes AES-128 o 32 bytes AES-256).
+  - Se crea con **MQTT cerrado**; para abrirlo, `ch_mqtt <slot> [up|down|both]`.
   - *Ejemplo AES-128*: `/nava ch_set 2 Privada 1b4D8...==`
   - *Ejemplo por defecto*: `/nava ch_set 3 Malla AQ==`
   - ⚠️ **`AQ==` es la clave pública de fábrica**: cualquier nodo Meshtastic la conoce, así que un canal con
@@ -191,7 +189,7 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 - **`/nava ch_url all`** — **[Novedad V5.3]** Genera el **espejo completo** del nodo: los ocho huecos de canal más la configuración de radio que define la red. Es lo que se aplica en otro nodo con `set_url`. **Siempre por privado** (lleva el llavero entero) y **avisa cuando el espejo no cabe en un mensaje de radio (ese aviso lo da `ch_url all`, el nodo que GENERA el espejo, no el que lo aplica)**.
 - **`/nava set_cli_chan <slot 1-7>`** — Redirige la escucha de comandos `/nava` y la emisión de los avisos solares (`[Listo]`, `[Vivo]`, `[Critico]`, `[Sueño]`, `[Boot]`) al slot seleccionado (1-7).
 - **`/nava navadmin_mute [on|off]`** — Silencia o reactiva el canal público de rescate (Slot 1 Navadmin).
-- **`/nava ch_reset`** — Restaura la tabla de canales al estado de fábrica (Slot 0 SFNarrow, Slot 1 Navadmin, Slots 2-7 deshabilitados, CLI en Slot 1 y Mute OFF).
+- **`/nava ch_reset`** — Borra los canales 2-7, repone Navadmin en el Slot 1 y devuelve allí la consola (Mute OFF). **El canal 0 no se toca**; para cambiarlo está `ch_set 0`.
 
 ---
 
@@ -201,12 +199,12 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 - **`/nava set_ok_to_mqtt [on|off]`** — Activa o desactiva la marca global de permiso MQTT que viaja en los paquetes del nodo, autorizando a pasarelas ajenas a subirlos a servidores MQTT públicos o privados.
 - **`/nava set_pos <lat> <lon> [alt]`** — Fija coordenadas geográficas estáticas en el nodo (sin GPS físico). Persiste a resets de fábrica y dispara emisión inmediata de posición a los mapas.
 - **`/nava pos_clear`** — Borra las coordenadas fijas guardadas, dejando el repetidor sin posición fija.
-- **`/nava set_pos_tx [on|off|minutos]`** — Controla la difusión periódica espontánea de posición de flota (por defecto 72h). Con `off` se apaga por completo para ahorro de airtime y privacidad.
+- **`/nava set_pos_tx [on|off|minutos]`** — Controla la difusión periódica espontánea de posición de flota (por defecto 72h). Con `off` se apaga por completo para ahorro de airtime y privacidad. La posición solo sale si algún canal tiene activado compartirla (se hace en la App); si no lo hay, la respuesta lo avisa.
 - **`/nava set_nodeinfo_tx [on|off|minutos]`** — Controla la difusión periódica de NodeInfo/nombres en la flota (por defecto 72h).
-- **`/nava set_telem_tx [on|off|minutos]`** — Regula el intervalo de reporte de telemetría de batería, energía y sensores de clima/ambiente (por defecto: **12 horas** = 720 min; configurable de 1 a 1440 min). Persiste en el respaldo interno del nodo y se sincroniza con la App Oficial. **Este comando cambia los 5 tipos a la vez**; si quieres tiempos distintos por tipo (batería, clima, energía, aire, salud), configúralos desde la App oficial: ahora cada tipo se guarda por separado. `/nava set_telem_tx ?` muestra los 5 intervalos actuales. **Con `off` (o un intervalo a 0) esa emisión se apaga de verdad** desde la V5.3. Nota: hay dos emisores periódicos que **no** dependen de este comando (la información de vecinos y el contador de personas de las placas ESP32), así que «telemetría apagada» no significa «el nodo no emite nada».
-- **`/nava set_nodeinfo_tx [minutos|off]`** — Configura el intervalo de emisión periódica del aviso `NodeInfo` (1 a 1440 minutos, o `off`). Para la cadencia de `Position` está `set_pos_tx`. *(Sustituye a `set_beacon`, retirado el 15/09/2026: escribía el mismo ajuste por un camino aparte y al arrancar no se leía, así que respondía OK y el nodo hacía otra cosa.)*
+- **`/nava set_telem_tx [on|off|minutos]`** — Enciende la telemetría del nodo (batería) y regula el intervalo de reporte de batería, energía y sensores de clima/ambiente (los sensores se encienden en la App; tras un `factory_reset` hay que repetir el comando) (por defecto: **12 horas** = 720 min; configurable de 1 a 1440 min). Persiste en el respaldo interno del nodo y se sincroniza con la App Oficial. **Este comando cambia los 5 tipos a la vez**; si quieres tiempos distintos por tipo (batería, clima, energía, aire, salud), configúralos desde la App oficial: ahora cada tipo se guarda por separado. `/nava set_telem_tx ?` muestra los 5 intervalos actuales. **Con `off` (o un intervalo a 0) esa emisión se apaga de verdad** desde la V5.3. Nota: hay dos emisores periódicos que **no** dependen de este comando (la información de vecinos y el contador de personas de las placas ESP32), así que «telemetría apagada» no significa «el nodo no emite nada».
+- **`/nava set_nodeinfo_tx [minutos|off]`** — Configura el intervalo de emisión periódica del aviso `NodeInfo` (1 a 10080 minutos, o `off`). Para la cadencia de `Position` está `set_pos_tx`. *(Sustituye a `set_beacon`, retirado el 15/09/2026: escribía el mismo ajuste por un camino aparte y al arrancar no se leía, así que respondía OK y el nodo hacía otra cosa.)*
 - **`/nava mute [minutos|off]`** — **[100% RAM]** Activa el modo silencioso temporal en el repetidor. Cancela el reenvío LoRa de paquetes de terceros durante el tiempo indicado para realizar auditorías limpias de espectro.
-- **`/nava set_pin <6_digitos>`** — Configura un PIN fijo personalizado de 6 dígitos para el emparejamiento Bluetooth BLE. Persiste en el respaldo interno.
+- **`/nava set_pin <6_digitos>`** — Configura un PIN fijo personalizado de 6 dígitos para el emparejamiento Bluetooth BLE. Persiste en el respaldo interno y **se aplica al reiniciar**. El estado (`set_pin ?`) no se muestra por el canal público.
 - **`/nava test_tx [segundos 5-30]`** — **[100% RAM]** Emite una ráfaga periódica de balizas de prueba a razón de 1 paquete/segundo para medir niveles de cobertura y SNR en campo.
 
 ---
@@ -222,7 +220,7 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 
 ## ⭐️ 5. Gestión de Favoritos (SOLO DM PRIVADO CIFRADO)
 
-- **`/nava fav add !ID`** — Añade a favoritos manuales con bypass de saltos (máx. 10).
+- **`/nava fav add !ID`** — Añade a favoritos manuales con bypass de saltos. Vale cualquier ID, **aunque el nodo no se haya oído nunca** (máx. 10 favoritos sin oír; los ya oídos no tienen ese límite).
 - **`/nava fav rm !ID`** — Elimina de favoritos.
 - **`/nava fav ls`** — Lista los favoritos, etiquetados `[AUTO]` (auto-favoriteo hasta 32 nodos) o `[MAN]` (manuales).
 - **`/nava fav auto [on|off]`** — Activa/desactiva el auto-favoriteo de routers directos (0 saltos). Por defecto: ACTIVADO. Con OFF no se marcan nuevos auto-favoritos; los favoritos existentes se conservan. Persiste en el respaldo interno.
@@ -234,20 +232,27 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 - **`/nava set_name "[Largo]" "[Corto]"`** — Cambia el nombre y lo **fija como persistente en el respaldo interno del nodo** (sobrevive a cualquier reset de fábrica). Sincroniza en el nodo local, persiste en la memoria del nodo y emite la identidad actualizada de inmediato a la malla. Mientras el nombre esté fijado, los cambios hechos desde la App se respetan en el momento pero el fijado vuelve al reiniciar.
 - **`/nava set_name flush`** — Elimina el nombre fijado del respaldo interno y devuelve el nodo al comportamiento natural de la App. **Desde V5.1**, en ese modo natural el nombre que pongas con la App **se recuerda solo** (sobrevive a reinicios y a un restablecimiento de fábrica); al actualizar desde otro firmware también se conserva tu nombre.
 - **`/nava set_role [client/mute/router]`** — Cambia el rol de hardware. **SEMI-PERMANENTE**: se guarda en el respaldo interno, sincroniza la identidad pública y sobrevive al factory reset. **Revisión 28/08**: al cambiar el rol NO se re-aplican los valores por defecto del rol — tus intervalos y tu modo de retransmisión se mantienen.
-- **`/nava set_rebroadcast [all|local|known|core|none]`** — **[Nuevo]** Cambia el modo de retransmisión LoRa del nodo (cómo reenvía paquetes ajenos): `all` (todo), `local` (solo nodos conocidos, el valor de fábrica), `known` (solo emisores conocidos), `core` (solo portnums oficiales), `none` (sin reenvío — rechazado en rol ROUTER). **Persiste y sobrevive a resets**; se sincroniza con la App oficial en ambas direcciones. `all`/`known`/`core` pueden reducir la cobertura del NavaCLI multi-salto (canal privado, avisos y pánico) — elegir con criterio.
+- **`/nava set_rebroadcast [all|local|known|core|none]`** — **[Nuevo]** Cambia el modo de retransmisión LoRa del nodo (cómo reenvía paquetes ajenos): `all` (todo), `local` (solo el tráfico de los canales de este nodo, no el de mallas ajenas; es el valor de fábrica), `known` (solo emisores conocidos), `core` (solo portnums oficiales), `none` (sin reenvío — rechazado en rol ROUTER). **Persiste y sobrevive a resets**; se sincroniza con la App oficial en ambas direcciones. `all`/`known`/`core` pueden reducir la cobertura del NavaCLI multi-salto (canal privado, avisos y pánico) — elegir con criterio.
 - **`/nava set_mqtt [on/off]`** — Activa/desactiva MQTT global.
 - **`/nava set_tz [tz_POSIX]`** — Zona horaria POSIX.
 - **`/nava set_hops [1-7]`** — Límite de saltos LoRa.
+- **[Novedad V6.1] Repetición** (individuales: DM o `!ID`; todo viene apagado de fábrica):
+  - **`/nava set_relay [normal|text|always]`** — `text` repite siempre los textos aunque otro ya los haya repetido; `always` lo repite todo y **satura la malla**: solo para un nodo que no puede ser router.
+  - **`/nava set_base [late|early]`** — Con el rol CLIENT_BASE (se pone desde la App), en qué ventana repite a sus favoritos.
+  - **`/nava nireq [on|off]`** — Con `on` ni contesta ni repite las peticiones de NodeInfo por difusión. Tampoco repite la presentación de un nodo cuando pide respuesta.
+  - **`/nava idr add XX | rm XX | ls | clear`** — Último byte (hex) de repetidores cuyos duplicados no deben cancelar los nuestros (máx. 8).
+  - **`/nava repeaters [30-300]`** — Envía una baliza y dice qué vecinos la repiten y con qué señal.
+  - **`/nava good_practices`** — Alarga NodeInfo y posición a 72 h y telemetría a 24 h, y apaga la posición inteligente. Nunca acorta ni enciende nada.
 - **`/nava set_txpower [-5..-1 | 1-<tope> | auto]`** — **[Revisado en V5.3]** Potencia de transmisión en dBm. El **tope es el de tu placa**: 22 dBm en las SX1262 (Faketec HT-RA62, Xiao, Seed, T114) y 12 dBm en las E22P. Se admiten **valores negativos** (-5 a -1) y el **0 se rechaza**, porque en el protocolo significa «la máxima de la región»: para eso está **`auto`** (también `max`, `def` y `default`), que fija el máximo de la placa como un número real. El cambio se aplica con **reinicio diferido** (la potencia entra al inicializar la radio).
 
 ---
 
 ## 🧹 7. Mantenimiento y Reinicio con Ventana de Gracia (SOLO DM)
 
-- **`/nava db_purge`** — Expulsa nodos temporales conservando favoritos y admins.
+- **`/nava db_purge`** — Expulsa nodos temporales conservando favoritos y admins (una sola escritura en flash).
 - **`/nava db_clear`** — Vacía la base de nodos (nuclear).
 - **`/nava reboot`** — Reinicio con ventana de gracia de 6 segundos tras vaciar la cola de transmisión del paquete de acuse.
-- **`/nava factory_reset`** — Reset de fábrica de emergencia conservando claves admin de usuario y canales secundarios en el respaldo interno.
+- **`/nava factory_reset`** — Reset de fábrica de emergencia conservando la **identidad del nodo (claves de cifrado)**, los emparejamientos Bluetooth, las claves admin y los canales secundarios. Solo `wipe` genera claves nuevas.
 - **`/nava full_reset CONFIRM`** — Reset completo a defaults conservando el par PKI, los bonds BLE y las claves admin del usuario. Requiere confirmación explícita.
 - **`/nava wipe CONFIRM`** — Purga total de compromiso: erase total + par PKI NUEVO + bonds BLE + purga de claves admin persistidas. Requiere confirmación explícita.
 
@@ -255,14 +260,14 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 
 ## 🔋 8. Energía y Resiliencia (SOLO DM PRIVADO CIFRADO)
 
-- **`/nava set_chem [lipo/nimh/sodium/lifepo4]`** — Cambia la química de la batería y ajusta **a la vez** el corte de apagado y el nivel de reencendido solar. Persiste en el respaldo interno. Valores: **lipo 3500** (nivel 3), **nimh 3400** (nivel 3), **sodium 3000** (nivel 5), **lifepo4 2800** (nivel 5). Volver a `lipo` recupera el corte de fábrica.
+- **`/nava set_chem [lipo/nimh/sodium/lifepo4]`** — Cambia la química de la batería y ajusta **a la vez** el corte de apagado y el nivel de reencendido solar. Persiste en el respaldo interno. Valores: **lipo 3500** (nivel 3), **nimh 3400** (nivel 3), **sodium 3000** (nivel 5), **lifepo4 2800** (nivel 5). Volver a `lipo` recupera el corte de fábrica. En la **Heltec T114** se rechazan `sodium` y `lifepo4`: su despertar fijo (4,04 V) queda por encima de esas baterías llenas.
 - **`/nava set_vbat [2400-3600]`** — Corte de apagado por batería en mV.
-- **`/nava set_vwake [1-5]`** — Nivel de tensión de reencendido solar (debe ser estrictamente superior al corte `vbat_cutoff`).
-- **`/nava panic <preset|params> [minutos=10] [rollback=0]`** — Salto coordinado de evacuación por pánico de toda la red. **Solo DM cifrado o canal privado de flota** (bloqueado en Navadmin).
+- **`/nava set_vwake [1-5]`** — Nivel de tensión de reencendido solar (debe superar al corte en al menos 100 mV; si no, se rechaza).
+- **`/nava panic <preset|sfnarrow> [minutos=10] [rollback=0]`** — Salto coordinado de evacuación por pánico de toda la red. **Solo DM cifrado o canal privado de flota** (bloqueado en Navadmin).
 - **`/nava panic_ok`** — Consolida permanentemente el salto de evacuación en toda la red, cancelando el rollback. **Solo DM cifrado o canal privado de flota**.
 - **`/nava storm [1-720]`** — Hibernación con radio apagada (RTC2), despierta por temporizador y reinicia.
 - **`/nava storm test1` / `test2`** — Prueba rápida: 60s / 120s.
-- **`/nava txoff`** — Apaga TX tras 3s (mantiene RX).
+- **`/nava txoff`** — Apaga TX 6 s después de enviar la respuesta (mantiene RX). `txon` lo cancela si aún no se ha ejecutado.
 - **`/nava txon`** — Reactiva TX.
 - **`/nava ble [on/off]`** — Apaga/enciende Bluetooth (requiere reinicio).
 
@@ -292,15 +297,14 @@ El nodo anuncia por su canal CLI asignado (por defecto, Canal 1 Navadmin) su est
 | **`[Listo]`** | **Normal** ($V \ge \text{corte}$) | **Despertar por recuperación solar**: El sol ha recargado el banco $\rightarrow$ "despierto, cargando, listo para trabajar". |
 | **`[Vivo]`** | **Nivel 1** ($3.30\text{V} - 3.40\text{V}$) | **Límite de corte**: Despertado por reset externo $\rightarrow$ "sigo vivo, al limite de carga" (opera 160s). |
 | **`[Critico]`** | **Nivel 2** ($< 3.30\text{V}$) | **Capacidad crítica**: Despertado por reset externo $\rightarrow$ "bateria en capacidad critica, operando 160s". |
-| **`[Sueño]`** | **Corte de Batería** ($V < \text{corte}$) | **Entrada en Sueño Profundo**: Tras 8 lecturas consecutivas bajo el corte (~160s) $\rightarrow$ Emite aviso y duerme a **0.4 mA**. |
+| **`[Sueño]`** | **Corte de Batería** ($V < \text{corte}$) | **Entrada en Sueño Profundo**: Tras 8 lecturas consecutivas bajo el corte (~160s) $\rightarrow$ Emite aviso y duerme. |
 | **`[Boot]`** | **Arranque General** (diferido 3 min) | **Diagnóstico de Reinicio**: Reporta la causa del reinicio (hardware) y la versión del firmware. |
 
 - **`/nava sleepmsg [on|off]`** — Activa/desactiva los avisos solares.
 
-> **Batería agotada (V5.3)**: si la batería cae por debajo del umbral en que el nodo **deja de
-> detectarla** (el corte menos 500 mV), el nodo **también se duerme** y espera al sol. Antes se quedaba
-> transmitiendo hasta apagarse de golpe: cuanto más descargada, menos protección. Para que vuelva a
-> arrancar, la tensión tiene que subir por encima del nivel de reencendido (`set_vwake`).
+> **Batería agotada [cambia en V6]**: en la V5.3, si la batería caía por debajo del umbral en que el nodo
+> **deja de detectarla** (el corte menos 500 mV), también se dormía. En la V6 eso se retiró porque
+> dormía nodos con la batería llena. Al bajar poco a poco el nodo se duerme antes, en el corte.
 >
 > **Nota sobre los avisos de arranque**: `[Vivo]` y `[Critico]` usan el umbral **del perfil de fábrica**
 > (3.400 o 3.500 mV), mientras que el sueño **en marcha** usa **el corte que tengas configurado**
@@ -363,17 +367,17 @@ A partir de **NavaTastic V5**, la interacción entre la App Oficial de Meshtasti
 ## 🛡️ Security Levels
 
 - **Open Public Channel (Navadmin / Slot 1)** — READ-ONLY and ONLY for verified administrators (non-admins get total silence): undirected broadcast allows the 7 light 1-line queries (`ping`, `status`, `bat`, `power`, `env`, `channel`, `noise`); directed broadcast (`!ID` or `@group`) adds diagnostics (`stats`, `log`, `ch_ls`, `help`, `peers`, `rxlog`, `afc`, `reset_reason`, `route`, `trace`). Configuration commands (`set_url`, `set_preset`, `set_pin`, `set_role`...), the panic protocol (`panic`, `panic_ok`) and destructive commands (`wipe`, `factory_reset`, `full_reset`, `reboot`...) are **forbidden** here — DM or private channel only.
-- **Private Fleet Channel (Slots 2-7 with redirected CLI and own key)**: encrypted batch fleet management for uniform commands (`set_pin`, `set_mqtt`, `set_hops`, `db_purge`, `db_clear`, telemetry cadences, `panic`, `panic_ok`...). Per-node physical config (`set_preset`, `set_url`, `set_txpower`, chemistry/voltages), mesh-breaking commands (`mute`, `storm`, `txoff`, `txon`) and nuclear resets require `!ID` or DM.
+- **Private Fleet Channel (Slots 2-7 with redirected CLI and own key)**: encrypted batch fleet management for uniform commands (`set_pin`, `set_mqtt`, `set_hops`, `db_purge`, `db_clear`, telemetry cadences, `panic`, `panic_ok`...). Per-node physical config (`set_preset`, `set_url`, `set_txpower`, chemistry/voltages), mesh-breaking commands (`mute`, `storm`, `txoff`, `txon`) `msg`, `bell`, `admin_ls`, `keys_ls` and nuclear resets require `!ID` or DM (an `@group` prefix is not enough since V6.1).
 - **Encrypted DM (PKI)**: Critical configuration, LoRa PHY settings, panic protocol, reboots, database management, channels, power, and infrastructure. Admin rights are granted on the first successfully decrypted PKI DM whose public key matches `admin_key[]`.
 
-## Command Glossary (V6 / Meshtastic 2.8.0)
+## Command Glossary (V6.1 / Meshtastic 2.8.3)
 
 1. **Diagnostics**: `ping`, `status`, `env`, `channel`, `peers`, `rxlog`, `afc`, `reset_reason`, `noise`, `bat`, `stats` (RAM-only), `log` (RAM-only events), `route !ID`, `trace !ID` (8s RF decoupled), `help [cmd]`.
 2. **LoRa PHY & Panic Protocol (V5)**: `set_preset <name>`, `set_url <link>` (full channel set + network radio, **replaces**; rescue slot untouched; TX power is never touched - it is per node (use set_txpower); admin-only, one by one), `panic <preset> [mins] [rollback_mins]`, `panic_ok`. *(V5.3: `set_lora` and `set_freq` are **retired** — they never worked; use `set_preset` for modulation and `set_url` for the whole network.)*
 3. **Channels**: `ch_ls`, `ch_set 0 <name> <psk_b64>` (Primary Channel persistent), `ch_set <slot 2-7> <name> <psk_b64>`, `ch_del <slot>`, `ch_url [slot]` (single channel, answered privately), `ch_url all` (full mirror of the node, answered privately), `set_cli_chan <slot>`, `navadmin_mute [on|off]`, `ch_reset`.
 4. **Infrastructure**: `ch_mqtt <slot> [up|down|both|off]`, `set_ok_to_mqtt [on|off]`, `set_pos <lat> <lon> [alt]`, `pos_clear`, `set_pos_tx [mins|off]`, `set_nodeinfo_tx [mins|off]`, `set_telem_tx [mins|off]`, `mute [mins|off]`, `set_pin <6_digits>`, `test_tx [secs]`.
 5. **Blacklist / Favorites**: `ign add/rm/ls/clear`, `fav add/rm/ls/auto [on|off]` (up to 32 auto-favorites).
-6. **Node Config**: `set_name "[Long]" "[Short]" | set_name flush` (persistent override in the node's internal backup) vs natural mode), `set_role [client/mute/router]` (semi-permanent, synchronized with `owner.role`), `set_mqtt [on|off]`, `set_tz`, `set_hops`, `set_txpower [-5..-1|1-<board max>|auto]` (**0 is rejected**: it means "region default = maximum"; `auto`/`max`/`def`/`default` store the board maximum; applied with a deferred reboot).
+6. **Relay (V6.1)**: `set_relay [normal|text|always]`, `set_base [late|early]`, `nireq [on|off]`, `idr add/rm/ls/clear`, `repeaters [secs]`, `good_practices`. **Node Config**: `set_name "[Long]" "[Short]" | set_name flush` (persistent override in the node's internal backup) vs natural mode), `set_role [client/mute/router]` (semi-permanent, synchronized with `owner.role`), `set_mqtt [on|off]`, `set_tz`, `set_hops`, `set_txpower [-5..-1|1-<board max>|auto]` (**0 is rejected**: it means "region default = maximum"; `auto`/`max`/`def`/`default` store the board maximum; applied with a deferred reboot).
 7. **Maintenance & Resets (6s Grace Period)**: `db_purge`, `db_clear`, `reboot`, `factory_reset`, `full_reset`, `wipe`.
-8. **Power & Solar Resilience**: `set_chem`, `set_vbat`, `set_vwake`, `storm [hours]`, `txoff`, `txon`, `ble [on|off]`, `sleepmsg [on|off]`. *(V5.3: an exhausted battery — below the "no battery" threshold, that is cutoff − 500 mV — now makes the node **sleep** and wait for the sun, instead of transmitting until it browns out.)*
+8. **Power & Solar Resilience**: `set_chem`, `set_vbat`, `set_vwake`, `storm [hours]`, `txoff`, `txon`, `ble [on|off]`, `sleepmsg [on|off]`. *(The V5.3 "exhausted battery" sleep, below cutoff − 500 mV, was removed in V6: it put nodes with a full battery to sleep.)*
 9. **Utilities & Admin Keys**: `bell`, `admin_ls`, `keys_ls`, `keys_clear`, `power`, `msg "[TEXT]"`, `pos`, `nodeinfo`, `sendtel`.

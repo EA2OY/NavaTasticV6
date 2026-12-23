@@ -1,4 +1,5 @@
 #include "NodeInfoModule.h"
+#include "mesh/NavaRelay.h"
 #include "Default.h"
 #include "MeshService.h"
 #include "NodeDB.h"
@@ -9,6 +10,7 @@
 #include "configuration.h"
 #include "gps/RTC.h"
 #include "main.h"
+#include "modules/NavaCLIModule.h"
 #include <Throttle.h>
 #include <algorithm>
 
@@ -50,18 +52,18 @@ bool NodeInfoModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
         return true;
     }
     NodeNum sourceNum = getFrom(&mp);
-    // Broadcasts only: unicast NodeInfo is unsigned off ham, so updateUser refuses the identity
-    // write instead. isKnownXeddsaSigner also covers the warm tier.
-    if (nodeDB->isKnownXeddsaSigner(sourceNum) && !mp.xeddsa_signed && isBroadcast(mp.to)) {
-        LOG_WARN("Dropping unsigned NodeInfo broadcast from node 0x%08x that previously signed", sourceNum);
+    // Broadcasts only: a unicast NodeInfo may be a reply TrafficManagement sent on the node's behalf,
+    // which cannot be signed, so the exchange proceeds and updateUser refuses just the identity write.
+    if (isBroadcast(mp.to) && nodeDB->refusesUnsignedIdentity(sourceNum, mp.channel, mp.xeddsa_signed)) {
+        nodeDB->notifyRefusedIdentity(sourceNum, p);
         return true;
     }
 
     // Coerce user.id to be derived from the node number
     snprintf(p.id, sizeof(p.id), "!%08x", getFrom(&mp));
 
-    // updateUser() refuses the identity write for a known signer sending unsigned (all unicast
-    // NodeInfo), so the exchange above still proceeds but cannot spoof the stored name.
+    // Outside Compatible, updateUser() refuses the identity write for a known signer sending unsigned,
+    // so an unsigned unicast exchange still proceeds but cannot spoof the stored name.
     bool hasChanged = nodeDB->updateUser(getFrom(&mp), p, mp.channel, mp.xeddsa_signed);
 
     bool wasBroadcast = isBroadcast(mp.to);
@@ -85,25 +87,17 @@ bool NodeInfoModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
     return false; // Let others look at this message also if they want
 }
 
-void NodeInfoModule::alterReceivedProtobuf(meshtastic_MeshPacket &mp, meshtastic_User *p)
-{
-    // Coerce user.id to be derived from the node number
-    snprintf(p->id, sizeof(p->id), "!%08x", getFrom(&mp));
-
-    // Re-encode the altered protobuf back into the packet
-    mp.decoded.payload.size =
-        pb_encode_to_bytes(mp.decoded.payload.bytes, sizeof(mp.decoded.payload.bytes), &meshtastic_User_msg, p);
-}
-
-void NodeInfoModule::sendOurNodeInfo(NodeNum dest, bool wantReplies, uint8_t channel, bool _shorterTimeout)
+bool NodeInfoModule::sendOurNodeInfo(NodeNum dest, bool wantReplies, uint8_t channel, bool _shorterTimeout)
 {
     // cancel any not yet sent (now stale) position packets
     if (prevPacketId) // if we wrap around to zero, we'll simply fail to cancel in that rare case (no big deal)
         service->cancelSending(prevPacketId);
     shorterTimeout = _shorterTimeout;
+    deferHistoryStamp = true;
     DEBUG_HEAP_BEFORE;
     meshtastic_MeshPacket *p = allocReply();
     DEBUG_HEAP_AFTER("NodeInfoModule::sendOurNodeInfo", p);
+    deferHistoryStamp = false;
 
     if (p) { // Check whether we didn't ignore it
         p->to = dest;
@@ -123,9 +117,23 @@ void NodeInfoModule::sendOurNodeInfo(NodeNum dest, bool wantReplies, uint8_t cha
 
         prevPacketId = p->id;
 
-        service->sendToMesh(p);
+        const ErrorCode res = service->sendToMesh(p);
         shorterTimeout = false;
+        // A rejected send never reached the air, so it neither defers the routine broadcast nor
+        // consumes a pending channel change. sendToMesh() has already released the packet.
+        if (res != ERRNO_OK && res != ERRNO_SHOULD_RELEASE) {
+            LOG_WARN("NodeInfo send rejected (err=%d)", res);
+            return false;
+        }
+        if (transmitHistory)
+            transmitHistory->setLastSentToMesh(meshtastic_PortNum_NODEINFO_APP);
+        // Our NodeInfo just went on the air, so the routine broadcast is due a full interval from now
+        // rather than from the last tick - an ad-hoc send otherwise leaves the periodic copy right behind it.
+        setIntervalFromNow(
+            Default::getConfiguredOrDefaultMs(config.device.node_info_broadcast_secs, default_node_info_broadcast_secs));
+        return true;
     }
+    return false;
 }
 
 void NodeInfoModule::triggerImmediateNodeInfoCheck()
@@ -141,6 +149,12 @@ meshtastic_MeshPacket *NodeInfoModule::allocReply()
                                              currentRequest->which_payload_variant == meshtastic_MeshPacket_decoded_tag &&
                                              currentRequest->decoded.portnum == meshtastic_PortNum_NODEINFO_APP &&
                                              currentRequest->decoded.want_response && !isFromUs(currentRequest);
+
+    if (isReplyingToExternalRequest && navaRelay::isFilteredNodeInfoRequest(currentRequest)) { // nireq on
+        ignoreRequest = true;
+        suppressReplyForCurrentRequest = false;
+        return NULL;
+    }
 
     if (suppressReplyForCurrentRequest && isReplyingToExternalRequest) {
         LOG_DEBUG("Skip send NodeInfo since we heard the requester <12h ago");
@@ -163,13 +177,29 @@ meshtastic_MeshPacket *NodeInfoModule::allocReply()
     bool is_admin = false;
     if (currentRequest) {
         const meshtastic_NodeInfoLite *n = nodeDB->getMeshNode(getFrom(currentRequest));
-        if (n && nodeDB->isAdminNode(*n)) {
+        // V5.3 (D-11, corregido 30/09/2026): la MARCA de admin NO autoriza por si sola. Antes esta
+        // linea solo miraba nodeDB->isAdminNode(), que lee el bit persistido: un administrador cuya
+        // clave se hubiera retirado de la App conservaba el bypass de por vida (el bit no se limpia
+        // hasta que ese nodo manda un /nava). Ahora se exige ademas que su clave siga en
+        // config.security.admin_key[], en la MISMA puerta unica que usa el resto del motor.
+        if (n && NavaCLIModule::navaIsAdminAuthorized(n->public_key.bytes, nodeDB->isAdminNode(*n))) {
             is_admin = true;
         }
     }
 
-    // Use graduated scaling based on active mesh size (10 minute base, scales with congestion coefficient)
-    uint32_t timeoutMs = Default::getConfiguredOrDefaultMsScaled(0, 10 * 60, nodeStatus->getNumOnline());
+    // MESHTASTIC 2.8.1: la base pasa de 10 a 30 minutos (escala con el coeficiente de congestion).
+    // Use graduated scaling based on active mesh size (30 minute base, scales with congestion coefficient)
+    uint32_t timeoutMs = Default::getConfiguredOrDefaultMsScaled(0, 30 * 60, nodeStatus->getNumOnline());
+    // MESHTASTIC 2.8.1: la baliza de una estacion CON LICENCIA (ham) es un intervalo REGLAMENTARIO,
+    // no una preferencia: el modo ham pone node_info_broadcast_secs a 600 s y un set-config lo subiria
+    // a una hora. A esa estacion no se la puede retener mas alla de su propio intervalo, digan lo que
+    // digan el suelo y el escalado por congestion.
+    if (owner.is_licensed) {
+        const uint32_t hamMs =
+            Default::getConfiguredOrDefaultMs(config.device.node_info_broadcast_secs, default_node_info_broadcast_secs);
+        if (hamMs < timeoutMs)
+            timeoutMs = hamMs;
+    }
     uint32_t lastNodeInfo = transmitHistory ? transmitHistory->getLastSentToMeshMillis(meshtastic_PortNum_NODEINFO_APP) : 0;
     if (!is_admin && !shorterTimeout && lastNodeInfo && Throttle::isWithinTimespanMs(lastNodeInfo, timeoutMs)) {
         LOG_DEBUG("Skip send NodeInfo since we sent it <%us ago", timeoutMs / 1000);
@@ -191,7 +221,10 @@ meshtastic_MeshPacket *NodeInfoModule::allocReply()
         strcpy(u.id, nodeDB->getNodeId().c_str());
 
         LOG_INFO("Send owner %s/%s/%s", u.id, u.long_name, u.short_name);
-        if (transmitHistory)
+        // The framework sends its own reply, so stamp here for that path. sendOurNodeInfo() stamps
+        // after the router accepts the packet instead - a send that never went out must not throttle
+        // the next one, and the floor it would sit out is 30 minutes.
+        if (transmitHistory && !deferHistoryStamp)
             transmitHistory->setLastSentToMesh(meshtastic_PortNum_NODEINFO_APP);
         return allocDataProtobuf(u);
     }
@@ -207,13 +240,9 @@ void NodeInfoModule::pruneLastNodeInfoCache()
 
     // Drop entries for nodes we no longer know, and any stamp already past the suppression window:
     // it can only decide "don't suppress", so keeping it buys nothing.
-    for (auto it = lastNodeInfoSeen.begin(); it != lastNodeInfoSeen.end();) {
-        if (!nodeDB->getMeshNode(it->first) || (uint32_t)(nowSecs - it->second) >= NodeInfoReplySuppressSeconds) {
-            it = lastNodeInfoSeen.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    std::erase_if(lastNodeInfoSeen, [nowSecs](const auto &entry) {
+        return !nodeDB->getMeshNode(entry.first) || (uint32_t)(nowSecs - entry.second) >= NodeInfoReplySuppressSeconds;
+    });
 
     // Evict by largest elapsed time rather than smallest stamp, so the victim is still the oldest
     // entry if the uptime counter ever wraps underneath us.
@@ -238,10 +267,6 @@ NodeInfoModule::NodeInfoModule()
 
 int32_t NodeInfoModule::runOnce()
 {
-    // If we changed channels, ask everyone else for their latest info
-    bool requestReplies = currentGeneration != radioGeneration;
-    currentGeneration = radioGeneration;
-
     uint32_t intervalMs =
         Default::getConfiguredOrDefaultMs(config.device.node_info_broadcast_secs, default_node_info_broadcast_secs);
     // V5.3 (bloque 4): el 0 fijado por el usuario (/nava set_nodeinfo_tx off) es una orden explicita: se
@@ -251,8 +276,14 @@ int32_t NodeInfoModule::runOnce()
         return intervalMs;
 
     if (airTime->isTxAllowedAirUtil() && config.device.role != meshtastic_Config_DeviceConfig_Role_CLIENT_HIDDEN) {
+        // MESHTASTIC 2.8.1: el "cambio de canal" solo se consume si el envio SALE de verdad. Antes se
+        // ponia a cero currentGeneration antes de enviar, asi que un envio rechazado (cola llena,
+        // duty cycle) dejaba al nodo sin pedir las balizas de los demas hasta el siguiente cambio.
+        // If we changed channels, ask everyone else for their latest info
+        bool requestReplies = currentGeneration != radioGeneration;
         LOG_INFO("Send our nodeinfo to mesh (wantReplies=%d)", requestReplies);
-        sendOurNodeInfo(NODENUM_BROADCAST, requestReplies); // Send our info (don't request replies)
+        if (sendOurNodeInfo(NODENUM_BROADCAST, requestReplies)) // Send our info (don't request replies)
+            currentGeneration = radioGeneration;               // only a send that went out consumes the channel change
     }
     return intervalMs;
 }

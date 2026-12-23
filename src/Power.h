@@ -30,6 +30,15 @@
 #define NUM_CELLS 1
 #endif
 
+/// Consecutive below-cutoff readings needed before the low-battery deep sleep fires.
+#ifndef LOW_VOLTAGE_SHUTDOWN_READINGS
+#define LOW_VOLTAGE_SHUTDOWN_READINGS 10
+#endif
+static constexpr uint8_t LOW_VOLTAGE_READINGS_BEFORE_SHUTDOWN = LOW_VOLTAGE_SHUTDOWN_READINGS;
+
+/// Advance the low-battery shutdown counter by one reading; true once the device should deep sleep.
+bool updateLowVoltageCounter(uint8_t &counter, bool hasBattery, bool hasUsb, uint16_t battMv, uint16_t cutoffMv);
+
 #if HAS_TELEMETRY && !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
 #include "modules/Telemetry/Sensor/nullSensor.h"
 #if __has_include(<Adafruit_INA219.h>)
@@ -63,7 +72,7 @@ extern NullSensor ina3221Sensor;
 #endif
 
 #if HAS_TELEMETRY && !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
-#if __has_include(<Adafruit_MAX1704X.h>)
+#if !MESHTASTIC_EXCLUDE_I2C && __has_include(<Adafruit_MAX1704X.h>)
 #include "modules/Telemetry/Sensor/MAX17048Sensor.h"
 extern MAX17048Sensor max17048Sensor;
 #else
@@ -105,7 +114,13 @@ class Power : public concurrency::OSThread
     // quimica de la celula. Los usa /nava set_vbat y /nava set_chem.
     void updateOcvCurve(uint16_t cutoff);
     void setChemistryProfile(uint8_t chem);
-    bool isLowBattery() { return low_voltage_counter >= 10; };
+    // MESHTASTIC 2.8.1: usa la constante del proyecto en vez del 10 escrito a mano.
+    // NAVARICO-V6 (30/09/2026): OJO, hoy esta funcion NO TIENE NINGUN LLAMANTE en el arbol (git grep
+    // isLowBattery: solo esta definicion), asi que no decide nada. Nuestro filtro de bateria baja usa
+    // USERPREFS_LOW_BATTERY_READINGS_COUNT (8 lecturas) y el corte del perfil, y duerme desde
+    // Power::readPowerStatus(), no desde aqui. Si algun dia se le da uso, el umbral tiene que salir
+    // del perfil, no de esta constante, o nunca se cumplira.
+    bool isLowBattery() { return low_voltage_counter >= LOW_VOLTAGE_READINGS_BEFORE_SHUTDOWN; };
     // V5.3 (portado 24/09/2026): ¿bateria AGOTADA? Sin USB, sin bateria detectada y con tension
     // medida = bateria agotada, no una placa sin bateria (una placa sin bateria y sin USB no estaria
     // encendida). Lo usan el pre-check del arranque (main.cpp) y readPowerStatus() para no informar
@@ -140,6 +155,8 @@ class Power : public concurrency::OSThread
     bool meshSolarInit();
     /// Setup a serial battery sensor
     bool serialBatteryInit();
+    /// Setup a power-bank controller as the battery source
+    bool powerBankInit();
 #ifdef HAS_ADS1115
     /// Setup ADS1115 I2C battery level sensor
     bool ads1115Init();
