@@ -919,7 +919,7 @@ void setup()
         // antes de que se cree el modulo (igual que en NavaTastic).
         bool preCheckFromSleep = NavaCLIModule::peekWasInSleep();
         // ============================================================================================
-        // CRITERIO DE LECTURA: EL DE GUILLERMO (su tutorial §4.5). VERIFICADO EN BANCO EL 06/10/2026.
+        // CRITERIO DE LECTURA: EL DE UN COLABORADOR (su tutorial §4.5). VERIFICADO EN BANCO EL 06/10/2026.
         // ============================================================================================
         // Con este criterio el nodo duerme Y DESPIERTA bien (tag dormir-despertar-OK-20261006). Se
         // conserva TAL CUAL y NO se toca:
@@ -954,7 +954,7 @@ void setup()
             const bool exhausted = !powerStatus->getHasBattery() && !powerStatus->getHasUSB() && power->isBatteryExhausted();
             const bool isLow = exhausted ||
                                (powerStatus->getHasBattery() && !powerStatus->getHasUSB() && mvNow > 0 && mvNow < preCheckCutoffMv);
-            LOG_WARN("Pre-check GUILLERMO %u/%u: %d mV (corte %u) -> %s", (unsigned)(i + 1), (unsigned)preCheckReadings, mvNow,
+            LOG_WARN("Pre-check %u/%u: %d mV (corte %u) -> %s", (unsigned)(i + 1), (unsigned)preCheckReadings, mvNow,
                      (unsigned)preCheckCutoffMv, isLow ? "BAJA" : "OK");
             if (isLow) {
                 lowCount++;
