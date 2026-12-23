@@ -12,12 +12,8 @@ toc-title: "Indice"
 
 > **NavaTastic V6.1** es la versión construida sobre **Meshtastic 2.8.3** (la V5.3.1 iba sobre 2.7.26).
 > Los comandos son **los mismos** y funcionan igual; lo que cambia respecto a la V5.3.1 está marcado en
-> este manual como **[Novedad V6]**. Hay dos diferencias que conviene saber desde el principio:
+> este manual como **[Novedad V6]**. Hay una diferencia que conviene saber desde el principio:
 >
-> - **En la Heltec T114, `/nava help` no existe.** Es la única placa que no cabe con el motor `/nava`
->   completo, así que se compila sin la tabla de ayuda: si pides ayuda contesta
->   `FALTA ARGUMENTO. CONSULTA EL MANUAL`. **Los que tengan una T114 tienen que usar este manual.**
->   En las demás placas la ayuda funciona con normalidad.
 > - **Algunas cifras saldrán distintas que en la V5.3.1 y no es un fallo.** Meshtastic 2.8 cambió su
 >   forma de medir por debajo, así que `bat`, `power`, `env`, `stats`, `channel` y `reset_reason` pueden
 >   dar números distintos para el mismo estado real del nodo (recalibración del ADC, base de tiempo del
@@ -124,8 +120,7 @@ Documento oficial del proyecto NavaTastic. Manual de operación de los comandos 
 - **`/nava trace !ID`** — **[Desacoplado en V5]** Responde inmediatamente con acuse de texto `OK: TRACEROUTE ENCOLADO. SONDA RF EN 8s...` y lanza la sonda RF 8 segundos después para evitar colisiones en mallas de alta latencia. **Desde V5.1 el resultado vuelve por el mismo canal por el que preguntaste**: ruta completa con los nodos recorridos y la señal de cada tramo, en ida (`IDA:`) y vuelta (`VUELTA:`), con nombres o `!xxxx`; si el destino no contesta en 90 s, recibes el aviso `TRACE: SIN RESPUESTA DEL DESTINO`.
 - **`/nava help`** — Glosario corto de comandos. (En DM o con `!ID`).
 - **`/nava help <comando>`** también: **`/nava <comando> ?`** / **`/nava <comando> help`** — Ayuda interactiva y estado actual del parámetro. Ej: `/nava help set_preset`, `/nava set_url ?`.
-  - **[Novedad V6] En la Heltec T114 no hay tabla de ayuda.** Es la única placa que no cabe con el motor completo, así que se compila sin ella: `/nava help <comando>` contesta `<comando>: FALTA ARGUMENTO. CONSULTA EL MANUAL`. Los comandos, sus respuestas y sus mensajes de error **no cambian**: solo falta el texto explicativo. En la T114, este manual es la referencia.
-  - **[Novedad V6]** El resto de placas sigue con la ayuda completa, igual que en la V5.3.1.
+  - La ayuda está completa en todas las placas, igual que en la V5.3.1.
 
 ---
 

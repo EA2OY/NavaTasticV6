@@ -15,9 +15,6 @@ toc-title: "Índice"
 >
 > - **Placas**: se añaden **Heltec V3** y **Heltec V4** (ESP32-S3) a las que ya había. En total **8 placas
 >   y 16 firmwares** (cada placa en dos ramas: Clientes y Routers).
-> - **En la Heltec T114, `/nava help` no existe**: es la única placa que no cabe con el motor completo,
->   así que se compila sin la tabla de ayuda. Los comandos funcionan igual; lo que falta es el texto
->   explicativo. **Con una T114, este manual es la referencia.**
 > - **Algunas cifras saldrán distintas que en la V5.3.1 y no es un fallo**: Meshtastic 2.8 cambió su
 >   forma de medir (batería, potencia, airtime y motivo de reinicio). Es un cambio de vara de medir.
 
@@ -73,7 +70,7 @@ Todas van sobre **Meshtastic 2.8.3**.
 | **Seed Solar Node P1** | Seeed Solar Node | SX1262 |
 | **Xiao nRF52840 + E22P** | Seeed Xiao + módulo Ebyte E22P-868M30S | Sandwich Xiao + E22P |
 | **Xiao nRF52840 Kit i2c** | Seeed Xiao + OLED I2C | Sandwich Xiao + SX1262 |
-| **Heltec T114** | Heltec T114 | SX1262 · **sin `/nava help`** (ver arriba) |
+| **Heltec T114** | Heltec T114 | SX1262 |
 | **Heltec V3** | Heltec WiFi LoRa 32 V3 (**ESP32-S3**) | SX1262 |
 | **Heltec V4** | Heltec WiFi LoRa 32 V4 (**ESP32-S3**) | SX1262 |
 
@@ -475,11 +472,7 @@ El **Botón del Pánico** permite a un administrador mover todos los repetidores
 > goal is hardware survival through critical energy drops or memory corruption, with **100%
 > remote** recovery — no physical intervention needed at the site.
 >
-> **Two things to know up front in V6:**
-> - **On the Heltec T114 there is no `/nava help`.** It is the only board that does not fit with the
->   full `/nava` engine, so it is built without the help table: asking for help answers
->   `FALTA ARGUMENTO. CONSULTA EL MANUAL`. Commands, replies and error messages are unchanged —
->   only the explanatory text is missing. **With a T114, this manual is the reference.**
+> **One thing to know up front in V6:**
 > - **Some readings will differ from V5.3.1 and that is not a fault.** Meshtastic 2.8 changed how it
 >   measures underneath (battery, power, airtime and reset reason), so `bat`, `power`, `env`, `stats`,
 >   `channel` and `reset_reason` may show different numbers for the same real node state.
@@ -508,7 +501,7 @@ All of them run **Meshtastic 2.8.3**.
 | **Seed Solar Node P1** | Seeed Solar Node | SX1262 |
 | **Xiao nRF52840 + E22P** | Seeed Xiao + Ebyte E22P-868M30S | Xiao + E22P sandwich |
 | **Xiao nRF52840 Kit i2c** | Seeed Xiao + I2C OLED | Xiao + SX1262 sandwich |
-| **Heltec T114** | Heltec T114 | SX1262 · **no `/nava help`** (see above) |
+| **Heltec T114** | Heltec T114 | SX1262 |
 | **Heltec V3** | Heltec WiFi LoRa 32 V3 (**ESP32-S3**) | SX1262 |
 | **Heltec V4** | Heltec WiFi LoRa 32 V4 (**ESP32-S3**) | SX1262 |
 

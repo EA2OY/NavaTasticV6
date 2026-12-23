@@ -106,7 +106,7 @@ Salen por el canal `Navadmin` o por tu canal privado:
 | Seeed Xiao nRF52840 Kit i2c | ✅ | 🧪 |
 | Seeed Xiao nRF52840 + E22P | ✅ | 🧪 |
 | Seed Solar Node P1 | ✅ | 🧪 |
-| Heltec T114 | ✅ | 🧪 sin `/nava help` |
+| Heltec T114 | ✅ | 🧪 |
 | Heltec V3 y V4 (ESP32-S3) | ✅ | 🧪 sin despertar por batería |
 
 🧪 = se compila, pendiente de banco. Están en el [release de la V6.1](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1).
@@ -192,8 +192,6 @@ Mándalos como un mensaje normal, por privado o en el canal de tu flota. Puedes 
 | :--- | :--- | :--- |
 | **Comandos `/nava`** | [Descargar](docs/pdf/Manual_NavaTastic.pdf) | [Leer](docs/Manual_NavaTastic.md) |
 | **Uso e instalación** | [Descargar](docs/pdf/Manual_uso_NavaTastic.pdf) | [Leer](docs/Manual_uso_NavaTastic.md) |
-
-Con una **Heltec T114** ten a mano el de comandos: es la única placa sin sitio para la ayuda dentro del nodo.
 
 <details>
 <summary><b>🧩 Compilar y cómo está hecho el repositorio</b></summary>
