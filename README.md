@@ -9,7 +9,7 @@
 Se duerme antes de agotar la batería, vuelve con el sol y se maneja entero por radio.
 
 [![Simulador en vivo](https://img.shields.io/badge/Simulador%20en%20vivo-Abrir-ff7a55?style=for-the-badge&logo=googlechrome&logoColor=white)](https://ea2oy.github.io/NavaTasticV6/)
-[![Descargar la V6.1 beta](https://img.shields.io/badge/V6.1%20beta-Descargar-4a3fa8?style=for-the-badge&logo=github&logoColor=white)](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1)
+[![Descargar la V6.1 beta](https://img.shields.io/badge/V6.1%20beta-Descargar-4a3fa8?style=for-the-badge&logo=github&logoColor=white)](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta2)
 [![Flasher web](https://img.shields.io/badge/Flasher%20web-Grabar%20un%20nodo-0EA5E9?style=for-the-badge&logo=usb&logoColor=white)](https://ea2oy.github.io/NavaTastic-Flasher/)
 
 [![Base: Meshtastic 2.8.3](https://img.shields.io/badge/base-Meshtastic%202.8.3-2ea44f)](https://github.com/meshtastic/firmware)
@@ -73,7 +73,7 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 | | Base | Para qué | Dónde |
 | :--- | :--- | :--- | :--- |
 | ✅ **V5.3.1** | Meshtastic 2.7.26 | **Repetidores de verdad.** Duerme y despierta bien | [Release](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (sale elegida) |
-| 🧪 **V6.1 beta** | Meshtastic 2.8.3 | Pruebas en casa y en banco. Las Heltec V3 y V4, sin despertar por batería | [Release y changelog](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
+| 🧪 **V6.1 beta** | Meshtastic 2.8.3 | Pruebas en casa y en banco. Las Heltec V3 y V4, sin despertar por batería | [Release y changelog](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta2) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
 | ⛔ **V6** | Meshtastic 2.8.0 | Sustituida por la V6.1. Ya no está en el flasher | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6) |
 
 **Novedades de la V6.1**
@@ -125,7 +125,7 @@ Salen por el canal `Navadmin` o por tu canal privado:
 | Heltec T114 | ✅ | 🧪 |
 | Heltec V3 y V4 (ESP32-S3) | ✅ | 🧪 sin despertar por batería |
 
-🧪 = se compila, pendiente de banco. Están en el [release de la V6.1](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1).
+🧪 = se compila, pendiente de banco. Están en el [release de la V6.1](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta2).
 
 > [!IMPORTANT]
 > **Las Heltec V3 y V4 no llevan la resiliencia solar.** Tienen los comandos `/nava`, pero su chip no puede vigilar la batería mientras duerme. Por debajo de unos 3,4 V se duermen y **no vuelven solas al recargarse**: hay que pulsar el botón. Tampoco tienen `storm`. Van bien en casa o con alimentación fija; para el monte, usa una placa nRF52840.
@@ -278,7 +278,7 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 **Install**
 
 1. Pick the file for your board. `R2IG` is a fixed repeater; `R1IG` is a client you can turn into one.
-2. Flash it with the **[web flasher](https://ea2oy.github.io/NavaTastic-Flasher/)** (V5.3.1 is preselected; pick V6.1 beta from the list to test it), or double-tap RESET and drag the `.uf2` onto the USB drive. V6.1 beta files are in [its release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1). The `.zip` is for Bluetooth OTA.
+2. Flash it with the **[web flasher](https://ea2oy.github.io/NavaTastic-Flasher/)** (V5.3.1 is preselected; pick V6.1 beta from the list to test it), or double-tap RESET and drag the `.uf2` onto the USB drive. V6.1 beta files are in [its release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta2). The `.zip` is for Bluetooth OTA.
 3. Wait a minute. It sets itself up, no factory reset needed. The Bluetooth PIN is `654321`.
 4. Add a channel called `Navadmin` with key `AQ==` and send `/nava ping`.
 5. Set your own admin key. While yours is in place, the project's rescue key has no power. Check with `/nava admin_ls`.
