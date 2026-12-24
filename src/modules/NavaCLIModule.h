@@ -212,6 +212,7 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
     // V2: acceso estatico desde main.cpp (pre-check de arranque, antes de construir el modulo)
     static bool peekSleepMsgsEnabled();
     static bool peekWasInSleep();
+    static uint16_t peekVbatCutoff(); // corte guardado, sin crear el modulo (pre-check de arranque)
     static void navaSetWasInSleep(bool on);
     static void navaSetVivoPending();
     static bool navaGetVivoPending();

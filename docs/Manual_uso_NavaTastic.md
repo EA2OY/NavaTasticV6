@@ -132,7 +132,7 @@ El firmware soporta **4 químicas** configurables con `/nava set_chem` (solo DM)
 | :--- | :--- | :--- | :--- |
 | **LiPo / Li-Ion** | 3500 mV | ~3.7V | Estándar |
 | **NiMH (3 celdas)** | 3400 mV | ~3.7V | |
-| **Sodio (Na-Ion)** | 2600 mV | ~3.7V | Carga máx ~4.0V |
+| **Sodio (Na-Ion)** | 3000 mV | ~3.3V en Promicro y Faketec, ~3.7V en Seed y Xiao | Carga máx ~4.0V |
 | **LiFePO4** | 2800 mV | **~3.3V** | Fosfato de hierro-litio — **solo Promicro fix y Faketec** |
 
 > El nivel de despertar (`set_vwake`) del LiFePO4 usa ~3.3V, alcanzable porque esta química carga hasta ~3.65V. Los niveles 1-4 del LPCOMP corresponden a ~2.1V, ~2.5V, ~3.7V y ~4.5V respectivamente. Ver `/nava help set_vwake`.
@@ -577,7 +577,7 @@ else (channels, region, remote administration, battery protection) is preconfigu
 | :--- | :--- | :--- | :--- |
 | **LiPo / Li-Ion** | 3500 mV | ~3.7 V | Standard |
 | **NiMH (3 cells)** | 3400 mV | ~3.7 V | |
-| **Sodium (Na-Ion)** | 2600 mV | ~3.7 V | Max charge ~4.0 V |
+| **Sodium (Na-Ion)** | 3000 mV | ~3.3 V on Promicro and Faketec, ~3.7 V on Seed and Xiao | Max charge ~4.0 V |
 | **LiFePO4** | 2800 mV | **~3.3 V** | **Promicro fix and Faketec only** |
 
 > **⚠️ Chemistry compatibility per board**: on **Seed Solar P1, Xiao Kit i2c, Xiao E22P and

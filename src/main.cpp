@@ -900,10 +900,14 @@ void setup()
 #if defined(USERPREFS_LOW_BATTERY_LOWPOWER_ENABLED) && USERPREFS_LOW_BATTERY_LOWPOWER_ENABLED
     {
 #ifdef USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV
-        const uint16_t preCheckCutoffMv = USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV;
+        uint16_t preCheckCutoffMv = USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV;
 #else
-        const uint16_t preCheckCutoffMv = 3500;
+        uint16_t preCheckCutoffMv = 3500;
 #endif
+        // Mismo corte que el monitor de Power: el elegido con set_vbat / set_chem lo baja, nunca lo sube.
+        const uint16_t corteElegidoMv = NavaCLIModule::peekVbatCutoff();
+        if (corteElegidoMv && corteElegidoMv < preCheckCutoffMv)
+            preCheckCutoffMv = corteElegidoMv;
 #ifdef USERPREFS_LOW_BATTERY_READINGS_COUNT
         const uint8_t preCheckReadings = USERPREFS_LOW_BATTERY_READINGS_COUNT;
 #else

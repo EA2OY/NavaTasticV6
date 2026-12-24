@@ -1123,8 +1123,13 @@ uint8_t currentWakeLevel = 3;
 // NAVARICO-V6: envoltorios de la curva OCV (portado de NavaTastic V5.1). Sincronizan TAMBIEN el
 // array OCV de la clase Power, que es el que usa readPowerStatus() como umbral de corte para el
 // deep sleep por bateria; y avisan al sensor de bateria para que ajuste su propia tabla.
+// Corte elegido con set_vbat / set_chem. 0 = aun sin cargar.
+static uint16_t navaCorteElegidoMv = 0;
+
 void Power::updateOcvCurve(uint16_t cutoff)
 {
+    if (cutoff >= 2400 && cutoff <= 3600)
+        navaCorteElegidoMv = cutoff;
     if (cutoff >= 2400 && cutoff <= 3600) {
         OCV[NUM_OCV_POINTS - 1] = cutoff;
         OCV[NUM_OCV_POINTS - 2] = cutoff + 100;
@@ -1488,7 +1493,11 @@ void Power::readPowerStatus(bool force)
         // por debajo del corte; para RECUPERAR basta una por encima del corte + 100 mV. El margen de
         // 100 mV evita el traqueteo cuando la tension oscila justo en el limite.
 #if defined(USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV) && defined(USERPREFS_LOW_BATTERY_READINGS_COUNT)
-        const uint16_t lowCutoffMv = USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV;
+        // El corte elegido BAJA el del perfil, nunca lo sube. Sin esto, con sodio o LiFePO4 (despertar a 3300 mV) el
+        // nodo se dormia a 3400: ya por encima del umbral, sin flanco de subida que lo despertara.
+        uint16_t lowCutoffMv = USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV;
+        if (navaCorteElegidoMv && navaCorteElegidoMv < lowCutoffMv)
+            lowCutoffMv = navaCorteElegidoMv;
         const uint8_t lowReadingsNeeded = USERPREFS_LOW_BATTERY_READINGS_COUNT;
         const int32_t vNow = batteryLevel->getBattVoltage();
         if (vNow < (int32_t)lowCutoffMv * NUM_CELLS) {

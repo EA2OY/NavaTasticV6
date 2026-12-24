@@ -729,6 +729,21 @@ bool NavaCLIModule::peekSleepMsgsEnabled()
     return sm != 0;
 }
 
+// Lee solo la cabecera: magic y vbat_cutoff estan en los mismos offsets en todas las versiones. 0 = sin dato.
+uint16_t NavaCLIModule::peekVbatCutoff()
+{
+    uint32_t magic = 0;
+    uint16_t cutoff = 0;
+    concurrency::LockGuard g(spiLock);
+    File f = FSCom.open("/resilience.bin", FILE_O_READ);
+    if (!f)
+        return 0;
+    const bool ok = f.read((uint8_t *)&magic, sizeof(magic)) == sizeof(magic) &&
+                    f.read((uint8_t *)&cutoff, sizeof(cutoff)) == sizeof(cutoff);
+    f.close();
+    return ok && magic == 0x52455349 && cutoff >= 2400 && cutoff <= 3600 ? cutoff : 0;
+}
+
 bool NavaCLIModule::peekWasInSleep()
 {
     uint8_t sm, ws;
