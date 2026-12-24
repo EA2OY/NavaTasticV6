@@ -4,9 +4,9 @@
 
 # NavaTastic V6
 
-**Repetidores Meshtastic que aguantan solos en el monte.**
+**El firmware para que un repetidor solar Meshtastic aguante solo en el monte.**
 
-Se duermen antes de agotar la batería, vuelven con el sol y se manejan enteros por radio.
+Se duerme antes de agotar la batería, vuelve con el sol y se maneja entero por radio.
 
 [![Simulador en vivo](https://img.shields.io/badge/Simulador%20en%20vivo-Abrir-ff7a55?style=for-the-badge&logo=googlechrome&logoColor=white)](https://ea2oy.github.io/NavaTasticV6/)
 [![Descargar la V6.1 beta](https://img.shields.io/badge/V6.1%20beta-Descargar-4a3fa8?style=for-the-badge&logo=github&logoColor=white)](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta1)
@@ -17,9 +17,25 @@ Se duermen antes de agotar la batería, vuelven con el sol y se manejan enteros 
 [![Estable: V5.3.1](https://img.shields.io/badge/estable-V5.3.1-2ea44f)](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-invítame%20a%20un%20café-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/ea2oy)
 
-[Simulador](#-pruébalo-sin-tener-un-nodo) · [Qué versión uso](#-qué-versión-uso) · [Qué añade](#-qué-añade) · [Instalar](#-instalar) · [Comandos](#-comandos-nava) · [Manuales](#-manuales) · [English](#-english)
+[Qué es](#-qué-es-esto) · [Simulador](#-pruébalo-sin-tener-un-nodo) · [Qué versión uso](#-qué-versión-uso) · [Qué añade](#-qué-añade) · [Instalar](#-instalar) · [Comandos](#-comandos-nava) · [Manuales](#-manuales) · [English](#-english)
 
 </div>
+
+## 👋 ¿Qué es esto?
+
+**NavaTastic es un firmware**: el programa que se graba en la placa de un nodo de radio. No es una placa ni un aparato que se compre. Está hecho a partir de [Meshtastic](https://meshtastic.org) y pensado para los **repetidores solares** que se dejan en una cumbre.
+
+**¿No conoces Meshtastic?** Imagina que vas al monte con dos amigos y no hay cobertura. Cada uno lleva una radio pequeña, conectada al móvil por Bluetooth, y os escribís mensajes desde una app. Sin internet, sin operadora y sin cuota. Si un mensaje no llega directo, otras radios lo van repitiendo por el camino: a eso se le llama **malla**.
+
+**¿Dónde entra NavaTastic?** Una radio en lo alto de un monte une valles que no se ven entre sí. Pero vive sola, con una batería y un panel solar. Si se queda colgada tras una semana de niebla, alguien tiene que subir a pie a arreglarla. NavaTastic está hecho para ahorrarse ese viaje.
+
+| Si eres… | Empieza por aquí |
+| :--- | :--- |
+| 🥾 Alguien que va al monte y siente curiosidad | [El simulador](https://ea2oy.github.io/NavaTasticV6/): manda un mensaje y mira cómo salta de cumbre en cumbre |
+| 📱 Nuevo en Meshtastic, con ganas de tener una radio | [meshtastic.es](https://meshtastic.es): para llevar encima basta el firmware oficial |
+| ⛰️ Quien monta o mantiene repetidores | [Qué versión uso](#-qué-versión-uso) y [cómo se instala](#-instalar) |
+
+<sub>Una malla la montan voluntarios y puede fallar. En el monte no sustituye al 112 ni a un equipo de emergencia.</sub>
 
 > [!WARNING]
 > **Para un repetidor que vaya a quedarse en una cumbre, usa la [V5.3.1](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1).** Es la que duerme y despierta bien en una placa de verdad.
@@ -235,7 +251,7 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 
 ## 🇬🇧 English
 
-**NavaTastic** is a [Meshtastic](https://meshtastic.org) fork for **solar repeaters** that nobody can easily reach. It sleeps before the battery dies, comes back with the sun and is managed entirely over the air. The default setup is **SFNarrow, EU_868**.
+**NavaTastic is firmware**, not a board: a [Meshtastic](https://meshtastic.org) fork for **solar repeaters** that nobody can easily reach. Meshtastic lets small, low-cost radios paired with a phone exchange text messages with no mobile coverage or internet, relaying them from radio to radio. NavaTastic puts the repeater to sleep before the battery dies, wakes it when the sun returns, and lets you manage it entirely over the air. The default setup is **SFNarrow, EU_868**.
 
 **[Open the live mesh simulator](https://ea2oy.github.io/NavaTasticV6/)** (in Spanish, no install needed).
 
