@@ -5,6 +5,7 @@
 #include "configuration.h"
 #include "main.h"
 #include "mesh/NavaRelay.h"
+#include "power/NavaBatSleep.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -27,11 +28,29 @@ bool NavaCLIModule::isRelayCommand(const std::string &cmd)
     for (const char *w : {"set_relay", "set_base", "nireq", "idr", "repeaters", "good_practices"})
         if (startsWithWord(cmd, w, arg))
             return true;
+#ifdef NAVA_EXPERIMENTAL
+    if (startsWithWord(cmd, "batsleep", arg))
+        return true;
+#endif
     return false;
 }
 
 std::string NavaCLIModule::relayHelp(const std::string &topic)
 {
+#ifdef NAVA_EXPERIMENTAL
+    if (topic == "batsleep") {
+        const navaBat::Plan p = navaBat::makePlan();
+        char b[230], w[80];
+        if (p.ref16)
+            snprintf(w, sizeof(w), "despertaria a %u mV (%u/16; ahora %u)", (unsigned)p.wakeMv, (unsigned)p.ref16,
+                     (unsigned)p.nowMv);
+        else
+            snprintf(w, sizeof(w), "SIN UMBRAL VALIDO: no se dormira");
+        snprintf(b, sizeof(b), "BATSLEEP (EXPERIMENTAL, SIN PROBAR): %s\nCorte %u mV, VDD %u mV, AIN%d, %s\nUSO: batsleep [on|off]",
+                 navaBat::enabled() ? "ON" : "OFF", (unsigned)navaBat::cutoffMv(), (unsigned)p.vddMv, NAVA_EXP_AIN, w);
+        return b;
+    }
+#endif
     const navaRelay::Settings &s = navaRelay::get();
     char buf[220];
     if (topic == "set_relay") {
@@ -71,6 +90,21 @@ void NavaCLIModule::handleRelayCommand(const std::string &cmd, uint8_t ch, NodeN
     auto store = [&](const char *ok) {
         reply(navaRelay::set(s) ? std::string(ok) : std::string(ok) + " (SOLO EN RAM: no se pudo guardar)");
     };
+
+#ifdef NAVA_EXPERIMENTAL
+    if (startsWithWord(cmd, "batsleep", arg)) {
+        if (arg != "on" && arg != "off")
+            reply(relayHelp("batsleep"));
+        else if (arg == "on" && navaBat::makePlan().nowMv < navaBat::cutoffMv() + 100)
+            reply("ERR: SIN UMBRAL DE DESPERTAR VALIDO EN ESTA PLACA. VER: /nava batsleep");
+        else if (!navaBat::setEnabled(arg == "on"))
+            reply("ERR: NO SE PUDO GUARDAR");
+        else
+            reply(arg == "on" ? "OK: DORMIR POR BATERIA ACTIVADO. SIN PROBAR EN ESTA PLACA: pruebalo a mano antes de colgarla"
+                              : "OK: DORMIR POR BATERIA DESACTIVADO");
+        return;
+    }
+#endif
 
     if (startsWithWord(cmd, "set_relay", arg)) {
         if (arg == "normal" || arg == "text" || arg == "always") {

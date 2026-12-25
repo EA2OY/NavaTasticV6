@@ -27,6 +27,7 @@
 #include "memory/MemAudit.h"
 #include "meshUtils.h"
 #include "modules/NavaCLIModule.h"
+#include "power/NavaBatSleep.h"
 #include "power/PowerBank.h"
 #include "power/PowerHAL.h"
 #include "power/SGM41562.h"
@@ -1130,6 +1131,10 @@ void Power::updateOcvCurve(uint16_t cutoff)
 {
     if (cutoff >= 2400 && cutoff <= 3600)
         navaCorteElegidoMv = cutoff;
+#ifdef NAVA_EXPERIMENTAL
+    if (navaCorteElegidoMv)
+        navaBat::setCutoff(navaCorteElegidoMv);
+#endif
     if (cutoff >= 2400 && cutoff <= 3600) {
         OCV[NUM_OCV_POINTS - 1] = cutoff;
         OCV[NUM_OCV_POINTS - 2] = cutoff + 100;
@@ -1141,6 +1146,9 @@ void Power::updateOcvCurve(uint16_t cutoff)
 
 void Power::setChemistryProfile(uint8_t chem)
 {
+#ifdef NAVA_EXPERIMENTAL
+    navaBat::setChemistry(chem);
+#endif
     switch (chem) {
     case 0: { // LiPo
         uint16_t t[11] = {4190, 4050, 3990, 3890, 3800, 3720, 3630, 3530, 3420, 3300, 3100};
@@ -1498,8 +1506,18 @@ void Power::readPowerStatus(bool force)
         uint16_t lowCutoffMv = USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV;
         if (navaCorteElegidoMv && navaCorteElegidoMv < lowCutoffMv)
             lowCutoffMv = navaCorteElegidoMv;
-        const uint8_t lowReadingsNeeded = USERPREFS_LOW_BATTERY_READINGS_COUNT;
+        uint8_t lowReadingsNeeded = USERPREFS_LOW_BATTERY_READINGS_COUNT;
         const int32_t vNow = batteryLevel->getBattVoltage();
+#ifdef NAVA_EXPERIMENTAL
+        // Apagado, o sin un umbral que lo despierte: solo queda el corte oficial, el de proteger la celda.
+        const bool navaDuerme = navaBat::enabled() && (vNow >= (int32_t)lowCutoffMv || navaBat::canWakeFrom(vNow));
+        if (!navaDuerme) {
+            lowCutoffMv = navaBat::OFICIAL_MIN_MV;
+            lowReadingsNeeded = navaBat::OFICIAL_LECTURAS;
+        }
+#else
+        constexpr bool navaDuerme = true;
+#endif
         if (vNow < (int32_t)lowCutoffMv * NUM_CELLS) {
             low_voltage_counter++;
             LOG_INFO("Low voltage counter: %d/%d", low_voltage_counter, lowReadingsNeeded);
@@ -1509,7 +1527,11 @@ void Power::readPowerStatus(bool force)
                 // el unico sitio que fija wasInSleep=1 antes de dormir y manda el aviso [Sueno]; sin
                 // el, ese aviso no salia, la cola no se drenaba de forma ordenada y el fichero quedaba
                 // en wasInSleep=0 (raiz del bucle de reinicio del pre-check).
-                if (navaCLIModule && navaCLIModule->handleLowBatteryEvent()) {
+#ifdef NAVA_EXPERIMENTAL
+                if (navaDuerme)
+                    navaBat::arm();
+#endif
+                if (navaDuerme && navaCLIModule && navaCLIModule->handleLowBatteryEvent()) {
                     // control tomado por NavaCLI: aviso [Sueno] + sueno diferido al drenar la cola
                 } else {
                     powerFSM.trigger(EVENT_LOW_BATTERY);

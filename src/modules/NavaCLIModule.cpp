@@ -732,6 +732,7 @@ bool NavaCLIModule::peekSleepMsgsEnabled()
 // Lee solo la cabecera: magic y vbat_cutoff estan en los mismos offsets en todas las versiones. 0 = sin dato.
 uint16_t NavaCLIModule::peekVbatCutoff()
 {
+    static_assert(offsetof(ResiliencePrefs, magic) == 0 && offsetof(ResiliencePrefs, vbat_cutoff) == 4, "peekVbatCutoff");
     uint32_t magic = 0;
     uint16_t cutoff = 0;
     concurrency::LockGuard g(spiLock);
@@ -3475,7 +3476,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         snprintf(buf, sizeof(buf), "RESETREAS: 0x%08X (%s)",
                  (unsigned int)rawResetReason, navaricoResetReasonName(rawResetReason));
         navaAppendFr(buf, sizeof(buf)); // V5.1: FR:n = restablecimientos de fabrica sufridos
-#ifdef ARCH_NRF52
+#if defined(ARCH_NRF52) && !defined(NAVA_EXPERIMENTAL) // P0.31 fijo: en otras placas es la radio o el divisor
         // TEMPORAL-DIAG (27/09): leer el comparador DE VERDAD, con el nodo DESPIERTO. QUITAR cuando
         // el dormir/despertar quede verificado (buscar "TEMPORAL-DIAG" en todo el arbol: esto, el
         // #include <hal/nrf_lpcomp.h> y el extern de getActiveLpcompThreshold de arriba, y nada mas).
@@ -5045,10 +5046,12 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         // armarse, no hay flanco nunca). set_vwake YA validaba esto; set_vbat no validaba nada, o
         // sea que la invariante estaba exigida "a medias".
         //
+        // Placas experimentales: el despertar se recalcula para cada corte, no hay nivel que comparar.
         // TRAMPA AL PORTAR (esto se hizo mal primero y hubo que corregirlo): NO comparar contra una
         // tabla nivel->mV duplicada, porque en las placas de umbral FIJO (Seed/Xiao ~3670 mV, T114
         // ~4040 mV) el NIVEL SE IGNORA y esa tabla rechazaria cortes fisicamente validos. Se usa el
         // accesor navaGetLpcompWakeMv(), que ya resuelve las placas fijas.
+#ifndef NAVA_EXPERIMENTAL
         {
             const uint16_t wakeMv = navaGetLpcompWakeMv();
             // 100 mV de margen: el mismo que usa la histeresis del comparador.
@@ -5062,12 +5065,17 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                 return;
             }
         }
+#endif
         prefs.vbat_cutoff = (uint16_t)val;
         saveResiliencePrefs();
         power->updateOcvCurve(prefs.vbat_cutoff);
         enqueueResponse(replyDest, replyChannel, "OK: CORTE VBAT APLICADO (Persiste. ROLLBACK SOLO: nrf erase)", true, false, hops);
     }
     else if (cmd.rfind("set_vwake", 0) == 0) {
+#ifdef NAVA_EXPERIMENTAL
+        enqueueResponse(replyDest, replyChannel, "INFO: EN ESTA PLACA EL DESPERTAR ES AUTOMATICO. VER: /nava batsleep", true, false, hops);
+        return;
+#endif
 #ifdef ARCH_ESP32
         enqueueResponse(replyDest, replyChannel, "ERR: QUIMICA Y UMBRALES LPCOMP SOLO DISPONIBLES EN NRF52", true, false, hops);
         return;

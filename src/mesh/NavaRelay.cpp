@@ -4,6 +4,7 @@
 #include "SPILock.h"
 #include "concurrency/LockGuard.h"
 #include "configuration.h"
+#include "power/NavaBatSleep.h"
 #include "power/PowerHAL.h"
 #include <ErriezCRC32.h>
 #include <string.h>
@@ -111,6 +112,9 @@ bool set(const Settings &s)
 
 void reset()
 {
+#ifdef NAVA_EXPERIMENTAL
+    navaBat::setEnabled(false); // un reset total deja la placa como de fabrica
+#endif
     current = {};
     unsaved = false;
 #ifdef FSCom

@@ -23,6 +23,7 @@
 #include "UptimeClock.h"
 #include "airtime.h"
 #include "buzz.h"
+#include "power/NavaBatSleep.h"
 #include "power/PowerHAL.h"
 
 #include "FSCommon.h"
@@ -951,8 +952,14 @@ void setup()
         // hacia que la decision se tomara con la medida equivocada.
         LOG_WARN("Pre-check: multiplicador ADC persistido en config = %.3f (0.000 = se usa el de compilacion)",
                  (double)config.power.adc_multiplier_override);
-        delay(500); // asentamiento tras el reset (inrush del MCU) antes de la primera medida
-        for (uint8_t i = 0; i < preCheckReadings; i++) {
+#ifdef NAVA_EXPERIMENTAL
+        const bool preCheckActivo = navaBat::enabled(); // /nava batsleep, apagado de fabrica
+#else
+        constexpr bool preCheckActivo = true;
+#endif
+        if (preCheckActivo)
+            delay(500); // asentamiento tras el reset (inrush del MCU) antes de la primera medida
+        for (uint8_t i = 0; preCheckActivo && i < preCheckReadings; i++) {
             power->readPowerStatus(true); // lectura ADC REAL, sin la cache de 5 s
             const int mvNow = powerStatus->getBatteryVoltageMv();
             const bool exhausted = !powerStatus->getHasBattery() && !powerStatus->getHasUSB() && power->isBatteryExhausted();

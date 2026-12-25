@@ -240,10 +240,28 @@ __attribute__((noinline)) bool variant_enableBatteryLpcompWake()
 // monte sin boton). Es una decision de diseño del operador, NO automatica: para tenerlo hay que
 // descomentar BATTERY_LPCOMP_INPUT y BATTERY_LPCOMP_THRESHOLD en el variant.h de cada placa.
 // Con la macro sin definir, este bloque NO se compila y el comportamiento es el de la 2.8.
+#ifdef NAVA_EXPERIMENTAL
+#include "power/NavaBatSleep.h"
+#ifdef BATTERY_LPCOMP_INPUT
+static constexpr bool LPCOMP_OFICIAL = true; // la placa ya lo arma en el Meshtastic oficial
+static_assert((int)BATTERY_LPCOMP_INPUT == NAVA_EXP_AIN, "NAVA_EXP_AIN no coincide con el variant.h");
+#else
+static constexpr bool LPCOMP_OFICIAL = false;
+#define BATTERY_LPCOMP_INPUT ((nrf_lpcomp_input_t)NAVA_EXP_AIN)
+#define BATTERY_LPCOMP_THRESHOLD NRF_LPCOMP_REF_SUPPLY_4_8
+#endif
+#endif
+
 #ifdef BATTERY_LPCOMP_INPUT
 nrf_lpcomp_ref_t getActiveLpcompThreshold()
 {
-#ifdef SEEED_SOLAR_NODE
+#ifdef NAVA_EXPERIMENTAL
+    // Dieciseisavos de VDD -> REFSEL: los pares son octavos (0-6), los impares van aparte (8-15).
+    const uint8_t n = navaBat::armed().ref16;
+    if (n)
+        return (nrf_lpcomp_ref_t)(n % 2 ? 8 + n / 2 : n / 2 - 1);
+    return BATTERY_LPCOMP_THRESHOLD;
+#elif defined(SEEED_SOLAR_NODE)
     // Seed Solar Node P1: divisor ~0.303 (no 0.5) -> umbral de fabrica (~3.67V real)
     return BATTERY_LPCOMP_THRESHOLD; // NRF_LPCOMP_REF_SUPPLY_3_8
 #elif defined(SEEED_XIAO_NRF52840_KIT)
@@ -893,7 +911,12 @@ void cpuDeepSleep(uint32_t msecToWake)
         delay(3000);
 
 #ifdef BATTERY_LPCOMP_INPUT
-        if (variant_enableBatteryLpcompWake()) {
+#ifdef NAVA_EXPERIMENTAL
+        const bool armarLpcomp = navaBat::armed().ref16 || (LPCOMP_OFICIAL && variant_enableBatteryLpcompWake());
+#else
+        const bool armarLpcomp = variant_enableBatteryLpcompWake();
+#endif
+        if (armarLpcomp) {
 #ifdef ADC_CTRL
             // El comparador lee la tension dividida: el divisor sigue activo durante el sueno.
             pinMode(ADC_CTRL, OUTPUT);
@@ -991,6 +1014,10 @@ void enterDfuMode()
 // umbral del Promicro) en vez de la constante del variant, que podria no existir.
 uint16_t navaLpcompWakeMvFor(uint8_t level)
 {
+#ifdef NAVA_EXPERIMENTAL
+    (void)level;
+    return navaBat::armed().ref16 ? navaBat::armed().wakeMv : navaBat::makePlan().wakeMv;
+#endif
 #ifdef BATTERY_LPCOMP_INPUT
 #if defined(SEEED_SOLAR_NODE) || defined(SEEED_XIAO_NRF52840_KIT)
     return 3670; // 3_8 real (~3.67V) con el divisor de Seed y Xiao
