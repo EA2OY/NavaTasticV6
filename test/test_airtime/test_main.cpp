@@ -11,6 +11,7 @@
 #include "TestUtil.h"
 #include "UptimeClock.h"
 #include "airtime.h"
+#include "mesh/Router.h"
 #include <cstdint>
 #include <cstdio>
 #include <unity.h>
@@ -135,6 +136,115 @@ void test_channel_utilization_decays_once_the_60s_window_passes()
     Time::advanceTestMillis(70u * 1000u); // longer than the 60s rolling window
 
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, a.channelUtilizationPercent());
+}
+
+// channelUtilizationPercent() is a 60-second window, so one reading says almost nothing about
+// load: a consumer that samples it every few minutes sees only the minute before each sample.
+// The smoothed figure folds that window into an EMA once per crossed 10 s bucket, so it advances
+// with real elapsed time rather than with how often somebody asks.
+
+void test_smoothed_channel_utilization_starts_from_the_raw_window()
+{
+    Time::setTestMillis(0);
+    AirTime a;
+
+    a.logAirtime(RX_LOG, 30000); // 30 s of a 60 s window
+
+    // Nothing has been folded yet. Reporting 0 here would read as an idle channel rather than as
+    // "no history", so the raw window stands in until the first bucket crossing.
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, a.channelUtilizationPercent(), a.smoothedChannelUtilizationPercent());
+}
+
+void test_smoothed_channel_utilization_lags_a_sudden_spike()
+{
+    Time::setTestMillis(0);
+    AirTime a;
+    a.smoothedChannelUtilizationPercent(); // seed from an idle window
+
+    Time::advanceTestMillis(10u * 1000u);
+    Time::serviceMonotonic();
+    a.logAirtime(RX_LOG, 30000);
+
+    Time::advanceTestMillis(10u * 1000u);
+    Time::serviceMonotonic();
+
+    const float raw = a.channelUtilizationPercent();
+    const float smoothed = a.smoothedChannelUtilizationPercent();
+    TEST_ASSERT_TRUE_MESSAGE(raw > 40.0f, "a 30 s burst should show up strongly in the 60 s window");
+    TEST_ASSERT_TRUE_MESSAGE(smoothed < raw, "one busy bucket must not drag the smoothed figure with it");
+}
+
+void test_smoothed_channel_utilization_converges_on_a_sustained_level()
+{
+    Time::setTestMillis(0);
+    AirTime a;
+    a.smoothedChannelUtilizationPercent();
+
+    // Hold the channel at a steady load for well past the ~21 min time constant, refilling each
+    // 10 s bucket as it is cleared, and the smoothed figure should walk up to meet the window.
+    for (uint32_t tick = 0; tick < 400; tick++) {
+        Time::advanceTestMillis(10u * 1000u);
+        Time::serviceMonotonic();
+        a.logAirtime(RX_LOG, 5000); // 5 s busy in every 10 s bucket -> 50%
+        a.smoothedChannelUtilizationPercent();
+    }
+
+    const float raw = a.channelUtilizationPercent();
+    const float smoothed = a.smoothedChannelUtilizationPercent();
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(5.0f, raw, smoothed, "sustained load should converge on the raw window");
+}
+
+// The raw window is already required to be independent of how often the scheduler runs (see
+// test_channel_utilization_is_independent_of_scheduler_rate, and the rotation-on-access contract in
+// src/airtime.h). The smoothed figure inherits that requirement: folding one reading for a whole
+// delayed sync instead of one per crossed bucket would make the EMA a function of call frequency,
+// so two identical nodes would disagree purely because one of them slept.
+void test_smoothed_channel_utilization_is_independent_of_sync_rate()
+{
+    Time::setTestMillis(0);
+    AirTime stepped;
+    AirTime delayed;
+
+    // Identical airtime history: one burst, then a full window of silence. Only the rate at which
+    // each instance is asked for the figure differs.
+    stepped.logAirtime(RX_LOG, 30000);
+    delayed.logAirtime(RX_LOG, 30000);
+
+    for (uint32_t bucket = 0; bucket < CHANNEL_UTILIZATION_PERIODS; bucket++) {
+        Time::advanceTestMillis(10u * 1000u);
+        Time::serviceMonotonic();
+        stepped.smoothedChannelUtilizationPercent(); // sampled every bucket
+    }
+
+    const float steppedPct = stepped.smoothedChannelUtilizationPercent();
+    const float delayedPct = delayed.smoothedChannelUtilizationPercent(); // asked once, at the end
+
+    TEST_ASSERT_FLOAT_WITHIN_MESSAGE(0.01f, steppedPct, delayedPct,
+                                     "the smoothed figure must not depend on how often it is sampled");
+}
+
+void test_smoothed_channel_utilization_decays_across_a_long_sleep()
+{
+    Time::setTestMillis(0);
+    AirTime a;
+
+    for (uint32_t tick = 0; tick < 400; tick++) {
+        Time::advanceTestMillis(10u * 1000u);
+        Time::serviceMonotonic();
+        a.logAirtime(RX_LOG, 5000);
+        a.smoothedChannelUtilizationPercent();
+    }
+    const float busy = a.smoothedChannelUtilizationPercent();
+    TEST_ASSERT_TRUE(busy > 10.0f);
+
+    // A sleep longer than the whole window clears every bucket. The fold is capped at one window
+    // of steps, so the figure drops sharply without being reset outright.
+    Time::advanceTestMillis(10u * 60u * 1000u);
+    Time::serviceMonotonic();
+
+    const float afterSleep = a.smoothedChannelUtilizationPercent();
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, a.channelUtilizationPercent());
+    TEST_ASSERT_TRUE_MESSAGE(afterSleep < busy, "a long idle gap must pull the smoothed figure down");
 }
 
 void test_isTxAllowedChannelUtil_blocks_once_over_threshold()
@@ -478,16 +588,9 @@ void test_rotation_is_once_per_second_regardless_of_entry_point()
                                      "rotation must be driven by the clock, not by the call count");
 }
 
-void test_period_constants_are_stable()
-{
-    Time::setTestMillis(0);
-    AirTime a;
-
-    // Public API: ContentHandler sizes its buffer from getPeriodsToLog().
-    TEST_ASSERT_EQUAL_UINT8(8, a.getPeriodsToLog());
-    TEST_ASSERT_EQUAL_UINT32(3600, a.getSecondsPerPeriod());
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(PERIODS_TO_LOG, a.getPeriodsToLog(), "the accessor and the macro must agree");
-}
+// Public API: ContentHandler sizes its buffer from getPeriodsToLog().
+static_assert(AirTime::getPeriodsToLog() == 8, "airtime log depth changed");
+static_assert(AirTime::getSecondsPerPeriod() == 3600, "airtime period length changed");
 
 // ============================================================================
 // Window decay, gates, and sleep behaviour. Three kinds of test:
@@ -986,10 +1089,9 @@ void test_isTxAllowedAirUtil_blocks_at_half_the_duty_cycle()
     TEST_ASSERT_FALSE_MESSAGE(a.isTxAllowedAirUtil(), "70% of the allowance is over the polite half");
 }
 
-// Two thresholds ride on one figure: isTxAllowedAirUtil() is polite at half the
-// duty cycle, while Router::send() aborts only at the whole of it. There is a
-// band where the polite gate blocks and the hard gate would not - pinning it
-// here means an accuracy change has to be evaluated against both.
+// The polite gate stops at half the duty cycle; Router::send()'s hard gate stops at the whole of
+// it. At 70% of the allowance the polite gate blocks while the router still admits, which is the
+// band a change to either threshold would collapse.
 void test_router_send_gate_uses_the_whole_duty_cycle()
 {
     Time::setTestMillis(0);
@@ -998,13 +1100,16 @@ void test_router_send_gate_uses_the_whole_duty_cycle()
     config.device.role = meshtastic_Config_DeviceConfig_Role_CLIENT;
     initRegion();
     const float duty = getEffectiveDutyCycle();
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.5f, duty);
 
     AirTime a;
-    a.logAirtime(TX_LOG, (uint32_t)(MS_IN_HOUR * duty / 100.0f * 0.70f)); // 70% of the allowance
+    a.logAirtime(TX_LOG, (uint32_t)(MS_IN_HOUR * duty / 100.0f * 0.70f));
 
     TEST_ASSERT_FALSE_MESSAGE(a.isTxAllowedAirUtil(), "the polite gate blocks at 70% of the allowance");
-    TEST_ASSERT_TRUE_MESSAGE(a.utilizationTXPercent() < duty,
-                             "...while the figure is still under the whole duty cycle Router::send() uses");
+    TEST_ASSERT_TRUE_MESSAGE(Router::airUtilAllowsTx(a.utilizationTXPercent(), duty),
+                             "the hard gate still admits at 70% of the allowance");
+    TEST_ASSERT_TRUE_MESSAGE(Router::airUtilAllowsTx(duty, duty), "exactly the duty cycle is admitted");
+    TEST_ASSERT_FALSE_MESSAGE(Router::airUtilAllowsTx(duty + 0.01f, duty), "over the duty cycle is refused");
 }
 
 // getEffectiveDutyCycle() special-cases EU_866 by role. Every other region -
@@ -1211,6 +1316,11 @@ void setup()
     RUN_TEST(test_period_history_clears_when_asleep_longer_than_the_whole_log);
     RUN_TEST(test_channel_utilization_reflects_recent_airtime);
     RUN_TEST(test_channel_utilization_decays_once_the_60s_window_passes);
+    RUN_TEST(test_smoothed_channel_utilization_starts_from_the_raw_window);
+    RUN_TEST(test_smoothed_channel_utilization_lags_a_sudden_spike);
+    RUN_TEST(test_smoothed_channel_utilization_converges_on_a_sustained_level);
+    RUN_TEST(test_smoothed_channel_utilization_is_independent_of_sync_rate);
+    RUN_TEST(test_smoothed_channel_utilization_decays_across_a_long_sleep);
     RUN_TEST(test_isTxAllowedChannelUtil_blocks_once_over_threshold);
     RUN_TEST(test_tx_utilization_decays_once_the_60_minute_window_passes);
     RUN_TEST(test_syncNow_survives_millis_wrap);
@@ -1238,7 +1348,6 @@ void setup()
     // sync idempotency
     RUN_TEST(test_repeated_sync_within_one_second_does_not_rotate);
     RUN_TEST(test_rotation_is_once_per_second_regardless_of_entry_point);
-    RUN_TEST(test_period_constants_are_stable);
 
     // --- phase 3: windows, gates, sleep ---
     RUN_TEST(test_oldest_period_falls_off_the_end);

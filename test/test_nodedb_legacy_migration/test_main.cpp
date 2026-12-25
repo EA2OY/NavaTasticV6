@@ -337,6 +337,25 @@ static void test_v24RoundTrip_migratesFieldsBitfieldAndSatellites(void)
 
 // has_position=false / has_device_metrics=false entries must not seed
 // zero-position ghosts in the satellite maps.
+// v24 assigned bits 0..10 of the bitfield; this build reads bit 11 as "heard over RF" and bits 12..23
+// as the slot it was heard on. A legacy record carrying anything up there must not arrive claiming to
+// have been heard, or a never-heard node reads as reachable whenever the stray slot matches ours.
+static void test_v24StrayHighBits_doNotBecomeRfHearState(void)
+{
+    auto n = makeLegacyNode(0xD4000001, 1000);
+    giveLegacyUser(n, "Stray", "ST");
+    n.is_favorite = true;     // a real bit 3, which must survive
+    n.bitfield = 0xFFFFFFFFu; // every reserved bit above 10 set
+    writeLegacyNodesFile(24, {n});
+    coldBoot();
+
+    const meshtastic_NodeInfoLite *m = db->getMeshNode(0xD4000001);
+    TEST_ASSERT_NOT_NULL(m);
+    TEST_ASSERT_FALSE(nodeInfoLiteHasRfHear(m));
+    TEST_ASSERT_EQUAL_UINT16(0, nodeInfoLiteHeardSlot(m));
+    TEST_ASSERT_TRUE(nodeInfoLiteIsFavorite(m)); // the legacy bits it did own are untouched
+}
+
 static void test_absentSubmessages_noSatelliteGhostRows(void)
 {
     auto a = makeLegacyNode(0xC3000001, 1000);
@@ -362,11 +381,11 @@ static void test_absentSubmessages_noSatelliteGhostRows(void)
 // --- sanitizeUtf8 firewall (hostile v24 names) ---
 
 // The truncation firewall: a wide-but-VALID v24 long_name (UserLite allows 40
-// bytes) whose 25-byte slim copy cuts a multi-byte sequence in half. Without
-// migration's sanitizeUtf8, the orphaned lead byte makes the next
-// saveNodeDatabaseToDisk() fail its PB_VALIDATE_UTF8 encode - and a failed
-// save is what triggers saveToDisk()'s fsFormat() wipe on device.
-static void test_truncatedWideName_sanitizedAndReencodable(void)
+// bytes) whose 25-byte slim copy would cut a multi-byte sequence in half. The
+// conversion must drop that partial character before sanitizeUtf8 runs so the
+// migrated store stays valid and saveNodeDatabaseToDisk() cannot fail its
+// PB_VALIDATE_UTF8 encode - a failed save triggers saveToDisk()'s fsFormat() wipe.
+static void test_truncatedWideName_boundaryDroppedAndReencodable(void)
 {
     // 23 ASCII bytes then Euro signs straddling the 24-byte truncation boundary.
     std::string straddle(23, 'a');
@@ -380,7 +399,6 @@ static void test_truncatedWideName_sanitizedAndReencodable(void)
     const meshtastic_NodeInfoLite *ns = db->getMeshNode(0xB2000002);
     TEST_ASSERT_NOT_NULL(ns);
     std::string expected(23, 'a');
-    expected += '?'; // orphaned 0xE2 lead byte after the cut, replaced by sanitizeUtf8
     TEST_ASSERT_EQUAL_STRING(expected.c_str(), ns->long_name);
     assertValidUtf8(ns->long_name, sizeof(ns->long_name));
 
@@ -540,10 +558,11 @@ NDBM_TEST_ENTRY void setup()
 
     printf("\n=== Migration fidelity ===\n");
     RUN_TEST(test_v24RoundTrip_migratesFieldsBitfieldAndSatellites);
+    RUN_TEST(test_v24StrayHighBits_doNotBecomeRfHearState);
     RUN_TEST(test_absentSubmessages_noSatelliteGhostRows);
 
     printf("\n=== sanitizeUtf8 firewall ===\n");
-    RUN_TEST(test_truncatedWideName_sanitizedAndReencodable);
+    RUN_TEST(test_truncatedWideName_boundaryDroppedAndReencodable);
     RUN_TEST(test_rawInvalidUtf8Node_droppedWithoutBreakingMigration);
 
     printf("\n=== Capacity and persistence ===\n");
