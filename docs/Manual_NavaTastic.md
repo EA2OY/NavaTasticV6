@@ -1,6 +1,6 @@
 ---
 title: "Manual de Administracion Remota /nava"
-subtitle: "NavaTastic V6.1 - Gestion remota integral de nodo y flota provincial"
+subtitle: "NavaTastic V6.2 - Gestion remota integral de nodo y flota provincial"
 author: "NavaTastic - EA2OY"
 date: "Diciembre 2026"
 colorlinks: true
@@ -8,9 +8,9 @@ toc: true
 toc-title: "Indice"
 ---
 
-# Manual de Administración Remota NavaTastic — NavaTastic V6.1
+# Manual de Administración Remota NavaTastic — NavaTastic V6.2
 
-> **NavaTastic V6.1** es la versión construida sobre **Meshtastic 2.8.3** (la V5.3.1 iba sobre 2.7.26).
+> **NavaTastic V6.2** es la versión construida sobre **Meshtastic 2.8.4** (la V5.3.1 iba sobre 2.7.26).
 > Los comandos son **los mismos** y funcionan igual; lo que cambia respecto a la V5.3.1 está marcado en
 > este manual como **[Novedad V6]**. Hay una diferencia que conviene saber desde el principio:
 >
@@ -19,6 +19,14 @@ toc-title: "Indice"
 >   dar números distintos para el mismo estado real del nodo (recalibración del ADC, base de tiempo del
 >   airtime, y el motivo de reinicio, que en 2.8 dice la verdad donde 2.7.26 solo podía decir «encendido
 >   por primera vez»). Es un cambio de vara de medir, no un fallo.
+
+> **ADENDA 25/12/2026 — NAVATASTIC V6.2 (Meshtastic 2.8.4)**:
+> - **Al actualizar, el administrador se acredita otra vez.** Manda a cada nodo un mensaje directo cualquiera
+>   (por ejemplo `/nava ping`). Hasta entonces, sus comandos por canal se ignoran **sin respuesta**.
+> - **Una memoria dañada ya no borra los ajustes de `/nava`** si el nodo los había leído al arrancar: formatea y los
+>   vuelve a guardar. Si el daño impide leerlos en el arranque, vuelve a los valores de fábrica, como antes.
+> - **Algunas XIAO nRF52840 cambian de ID.** Salieron de fábrica con una clave repetida y la 2.8.4 les crea otra.
+>   Hay que volver a añadirlas a favoritos.
 
 > **ADENDA 23/09/2026 — NAVATASTIC V5.3**:
 > - **Se retiran `set_lora` y `set_freq`** (ver el apartado 2): no funcionaban porque en estos firmwares
@@ -104,7 +112,7 @@ Documento oficial del proyecto NavaTastic. Manual de operación de los comandos 
 ## 📊 1. Diagnóstico y Telemetría (Permitidos en Canal Abierto y DM)
 
 - **`/nava ping`** — Respuesta de latencia con uptime y piso de ruido. Ej: `PONG: RN1 | SNR: 3.5 dB | Bat: 4120 mV | UP: 32d 4h | RUIDO: -120 dBm`. Rate-limit: 1 respuesta cada 10s por nodo.
-- **`/nava status`** — Salud de memoria: etiqueta de build NavaTastic (`NavaTastic V6.1 | fw 2.8.3…`), nodos RAM/80, favoritos **Manual/Auto reales** (hasta 32 auto-favoritos, persisten tras reinicio), estado Auto-Fav y línea de energía (ADC + INA si presente). Si el nodo ha sufrido algún restablecimiento de fábrica, se indica al final como `FR:n` (n veces).
+- **`/nava status`** — Salud de memoria: etiqueta de build NavaTastic (`NavaTastic V6.2 | fw 2.8.4…`), nodos RAM/80, favoritos **Manual/Auto reales** (hasta 32 auto-favoritos, persisten tras reinicio), estado Auto-Fav y línea de energía (ADC + INA si presente). Si el nodo ha sufrido algún restablecimiento de fábrica, se indica al final como `FR:n` (n veces).
 - **`/nava power`** — Métricas de energía: ADC interno (mV) + sensor de potencia I2C (INA219: V, ±mA, CARGANDO/DESCARGANDO, mW).
 - **`/nava env`** — Batería, heap, temperatura CPU nRF52 y sensor ambiental I2C.
 - **`/nava channel`** — Uso de espectro (airtime % y TX %).
@@ -233,7 +241,7 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 - **`/nava set_hops [1-7]`** — Límite de saltos LoRa.
 - **[Novedad V6.1] Repetición** (individuales: DM o `!ID`; todo viene apagado de fábrica):
   - **`/nava set_relay [normal|text|always]`** — `text` repite siempre los textos aunque otro ya los haya repetido; `always` lo repite todo y **satura la malla**: solo para un nodo que no puede ser router.
-  - **`/nava set_base [late|early]`** — Con el rol CLIENT_BASE (se pone desde la App), en qué ventana repite a sus favoritos.
+  - **`/nava set_base [late|early]`** — Con el rol CLIENT_BASE (se pone desde la App), en qué ventana repite a sus favoritos. **Desde la V6.2**, los favoritos que sean ROUTER, ROUTER_LATE o CLIENT_BASE ya no cuentan al decidir si a un favorito le ha faltado un mensaje de difusión: solo cuentan los nodos de usuario.
   - **`/nava nireq [on|off]`** — Con `on` ni contesta ni repite las peticiones de NodeInfo por difusión. Tampoco repite la presentación de un nodo cuando pide respuesta.
   - **`/nava idr add XX | rm XX | ls | clear`** — Último byte (hex) de repetidores cuyos duplicados no deben cancelar los nuestros (máx. 8).
   - **`/nava repeaters [30-300]`** — Envía una baliza y dice qué vecinos la repiten y con qué señal.
@@ -365,7 +373,7 @@ A partir de **NavaTastic V5**, la interacción entre la App Oficial de Meshtasti
 - **Private Fleet Channel (Slots 2-7 with redirected CLI and own key)**: encrypted batch fleet management for uniform commands (`set_pin`, `set_mqtt`, `set_hops`, `db_purge`, `db_clear`, telemetry cadences, `panic`, `panic_ok`...). Per-node physical config (`set_preset`, `set_url`, `set_txpower`, chemistry/voltages), mesh-breaking commands (`mute`, `storm`, `txoff`, `txon`) `msg`, `bell`, `admin_ls`, `keys_ls` and nuclear resets require `!ID` or DM (an `@group` prefix is not enough since V6.1).
 - **Encrypted DM (PKI)**: Critical configuration, LoRa PHY settings, panic protocol, reboots, database management, channels, power, and infrastructure. Admin rights are granted on the first successfully decrypted PKI DM whose public key matches `admin_key[]`.
 
-## Command Glossary (V6.1 / Meshtastic 2.8.3)
+## Command Glossary (V6.2 / Meshtastic 2.8.4)
 
 1. **Diagnostics**: `ping`, `status`, `env`, `channel`, `peers`, `rxlog`, `afc`, `reset_reason`, `noise`, `bat`, `stats` (RAM-only), `log` (RAM-only events), `route !ID`, `trace !ID` (8s RF decoupled), `help [cmd]`.
 2. **LoRa PHY & Panic Protocol (V5)**: `set_preset <name>`, `set_url <link>` (full channel set + network radio, **replaces**; rescue slot untouched; TX power is never touched - it is per node (use set_txpower); admin-only, one by one), `panic <preset> [mins] [rollback_mins]`, `panic_ok`. *(V5.3: `set_lora` and `set_freq` are **retired** — they never worked; use `set_preset` for modulation and `set_url` for the whole network.)*

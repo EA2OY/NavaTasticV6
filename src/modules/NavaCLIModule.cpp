@@ -394,7 +394,7 @@ void NavaCLIModule::loadResiliencePrefs() {
             // fallaria. clampLongName recorta a 24 bytes Y arregla la secuencia UTF-8 partida, que es
             // exactamente el "recorte limpio" que pide D7. Se aplica en LOS DOS sitios donde el motor
             // escribe el nombre (aqui y en set_name), para que no quede ningun camino sin cubrir.
-            clampLongName(owner.long_name);
+            clampLongName(owner.long_name, sizeof(owner.long_name));
             if (prefs.custom_short_name[0] != '\0') {
                 strncpy(owner.short_name, prefs.custom_short_name, sizeof(owner.short_name) - 1);
                 owner.short_name[sizeof(owner.short_name) - 1] = '\0';
@@ -1075,7 +1075,7 @@ bool NavaCLIModule::handleLowBatteryEvent()
 #endif // ARCH_ESP32
 }
 
-void NavaCLIModule::saveResiliencePrefs() {
+bool NavaCLIModule::saveResiliencePrefs() {
     prefs.magic = 0x52455349;
     prefs.version = NAVS_RESILIENCE_VERSION;
     prefs.crc32 = crc32Buffer(&prefs, offsetof(ResiliencePrefs, crc32));
@@ -1090,6 +1090,7 @@ void NavaCLIModule::saveResiliencePrefs() {
     if (FSCom.exists("/resilience.tmp")) {
         FSCom.remove("/resilience.tmp");
     }
+    bool ok = false;
     File f = FSCom.open("/resilience.tmp", FILE_O_WRITE);
     if (f) {
         size_t written = f.write((const uint8_t*)&prefs, sizeof(prefs));
@@ -1099,9 +1100,11 @@ void NavaCLIModule::saveResiliencePrefs() {
             // primero el bueno; solo si falla (littlefs 1.6 da LFS_ERR_EXIST si el destino existe)
             // se borra y se reintenta. Y se comprueba el retorno en los dos casos: antes se
             // ignoraba, y un renombrado fallido tras el borrado dejaba al nodo SIN fichero.
-            if (!FSCom.rename("/resilience.tmp", "/resilience.bin")) {
+            ok = FSCom.rename("/resilience.tmp", "/resilience.bin");
+            if (!ok) {
                 FSCom.remove("/resilience.bin");
-                if (!FSCom.rename("/resilience.tmp", "/resilience.bin")) {
+                ok = FSCom.rename("/resilience.tmp", "/resilience.bin");
+                if (!ok) {
                     LOG_ERROR("NavaCLI: no se pudo sustituir /resilience.bin; se conserva el temporal");
                 }
             }
@@ -1109,6 +1112,40 @@ void NavaCLIModule::saveResiliencePrefs() {
             FSCom.remove("/resilience.tmp");
         }
     }
+    return ok;
+}
+
+// La reparacion de la 2.8.4 formatea la memoria en marcha y solo repone los ficheros oficiales. NodeDB llama aqui justo
+// despues de formatear. /pending.bin no se repone a proposito: la orden sigue armada en RAM, y volver a crear el fichero
+// pondria a cero su contador de reintentos.
+bool NavaCLIModule::settingsInRam()
+{
+    return navaCLIModule && navaCLIModule->firstRunDone;
+}
+
+static bool navaWiped = false; // hay un wipe en marcha: el nodo se reinicia sin nuestros ajustes
+
+bool NavaCLIModule::resaveAfterFormat()
+{
+    if (!navaCLIModule || navaWiped)
+        return true;
+    bool ok = navaCLIModule->saveResiliencePrefs();
+    ok = navaRelay::resave() && ok;
+    if (navaFrCountCached > 0) { // contador de resets heredado de la V5
+        concurrency::LockGuard g(spiLock);
+        File f = FSCom.open("/fr.bin", FILE_O_WRITE);
+        if (f) {
+            ok = f.write((const uint8_t *)&navaFrCountCached, sizeof(navaFrCountCached)) == sizeof(navaFrCountCached) && ok;
+            f.close();
+        } else {
+            ok = false;
+        }
+    }
+    if (ok)
+        LOG_INFO("NavaCLI: ajustes de /nava repuestos tras formatear");
+    else
+        LOG_ERROR("NavaCLI: no se pudieron reponer todos los ajustes de /nava tras formatear");
+    return ok;
 }
 
 // Helper: motivo de reset de Nordic nRF52 decodificado a texto corto
@@ -1451,7 +1488,7 @@ bool NavaCLIModule::navaKeyIsAdminInConfig(const uint8_t *pubKey)
 }
 
 // V5.3 (D-11, 30/09/2026): LA PUERTA UNICA. Antes habia sitios que decidian la autoridad mirando
-// solo la MARCA del nodo (el bit 24). Eso es exactamente el "pestillo" que D-11 manda no usar: la
+// solo la MARCA del nodo. Eso es exactamente el "pestillo" que D-11 manda no usar: la
 // marca se pone una vez y se persiste, asi que un administrador cuya clave se retiro de la App
 // seguiria autorizado de por vida. Aqui se exigen las DOS cosas y en un solo sitio, para que no
 // vuelva a haber una puerta a medias ("blindaje a medias = trampa").
@@ -5326,7 +5363,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             owner.short_name[sizeof(owner.short_name) - 1] = '\0';
             // NAVARICO-V6 (D7): mismo recorte que en el arranque. La 2.8 solo guarda 24 bytes de
             // nombre en el nodo; sin esto, un set_name largo rompe el empaquetado de NodeInfo.
-            clampLongName(owner.long_name);
+            clampLongName(owner.long_name, sizeof(owner.long_name));
             sanitizeUtf8(owner.short_name, sizeof(owner.short_name)); // el recorte a 4 bytes puede partir una tilde
 
             // Guardar en resilience.bin como hardcodeo persistente:
@@ -5764,7 +5801,7 @@ int32_t NavaCLIModule::runOnce()
                 sanitizeUtf8(owner.short_name, sizeof(owner.short_name));
                 // NAVARICO-V6 (D7): tercer y ultimo camino donde el motor escribe el nombre (el
                 // despliegue conserva el nombre previo). Mismo recorte a 24 bytes que en los otros dos.
-                clampLongName(owner.long_name);
+                clampLongName(owner.long_name, sizeof(owner.long_name));
                 nodeDB->updateUser(nodeDB->getNodeNum(), owner);
                 nodeDB->saveToDisk(SEGMENT_DEVICESTATE | SEGMENT_NODEDATABASE);
                 LOG_INFO("NavaCLI: Nombre previo ('%s') conservado tras el despliegue", migratedLong);
@@ -6091,6 +6128,7 @@ int32_t NavaCLIModule::runOnce()
                 return 1000;
             case NAVA_DEFERRED_WIPE:
                 LOG_INFO("Ejecutando wipe diferido (nuevo par PKI)...");
+                navaWiped = true; // si el borrado acaba en formateo, que no vuelva /resilience.bin desde RAM
                 FSCom.remove("/resilience.bin");
                 navaRelay::reset();
                 nodeDB->factoryReset(true);

@@ -79,7 +79,20 @@ static const uint8_t LOW_ENTROPY_HASHES[][32] = {
     {0x8e, 0x66, 0x65, 0x7b, 0x3b, 0x6f, 0x7e, 0xcc, 0x57, 0xb4, 0x57, 0xea, 0xcc, 0x83, 0xf5, 0xaa,
      0xf7, 0x65, 0xa3, 0xce, 0x93, 0x72, 0x13, 0xc1, 0xb6, 0x46, 0x7b, 0x29, 0x45, 0xb5, 0xc8, 0x93},
     {0xcc, 0x11, 0xfb, 0x1a, 0xab, 0xa1, 0x31, 0x87, 0x6a, 0xc6, 0xde, 0x88, 0x87, 0xa9, 0xb9, 0x59,
-     0x37, 0x82, 0x8d, 0xb2, 0xcc, 0xd8, 0x97, 0x40, 0x9a, 0x5c, 0x8f, 0x40, 0x55, 0xcb, 0x4c, 0x3e}};
+     0x37, 0x82, 0x8d, 0xb2, 0xcc, 0xd8, 0x97, 0x40, 0x9a, 0x5c, 0x8f, 0x40, 0x55, 0xcb, 0x4c, 0x3e},
+    // Seeed XIAO nRF52840 kits that left the factory with a shared keypair: each key is announced by several
+    // independently owned nodes (up to 13 for the first one), so its private key is not private.
+    {0xec, 0xbb, 0xa2, 0xd8, 0xb6, 0xec, 0x4b, 0x17, 0x47, 0xc2, 0x50, 0xa6, 0xd5, 0x80, 0x7b, 0xf9,
+     0xf2, 0x5b, 0x9f, 0xf4, 0x2c, 0x20, 0x0b, 0xa6, 0xe4, 0xbc, 0x32, 0x8a, 0xcf, 0x1d, 0x23, 0xde},
+    {0x33, 0x04, 0x09, 0x02, 0x0e, 0xa7, 0xe3, 0x78, 0xfe, 0xec, 0xeb, 0x0d, 0x17, 0x30, 0x32, 0xe2,
+     0x19, 0x75, 0xc1, 0x3a, 0x1e, 0x11, 0xba, 0x1a, 0x1d, 0xcf, 0x6c, 0x61, 0xae, 0xa7, 0xad, 0xf2},
+    {0xc8, 0x04, 0xe7, 0x68, 0x55, 0x49, 0xbc, 0x96, 0x83, 0xc8, 0xe1, 0x0c, 0xd8, 0x2e, 0xfc, 0x38,
+     0x23, 0x54, 0xbd, 0x02, 0x2a, 0x18, 0xe8, 0xf0, 0x49, 0xfc, 0x58, 0x26, 0xa6, 0x39, 0x7e, 0xdc},
+    {0x11, 0x29, 0x99, 0x0e, 0x8b, 0xd0, 0xf8, 0x85, 0x64, 0x31, 0xfe, 0xfe, 0x7f, 0xed, 0x26, 0xe8,
+     0x6e, 0x1f, 0xbd, 0x32, 0xe3, 0xc2, 0x3f, 0x54, 0x83, 0x61, 0xed, 0x22, 0x18, 0xb6, 0x88, 0x92},
+    {0x58, 0x62, 0x29, 0x18, 0x22, 0xf4, 0x67, 0x46, 0xd9, 0x9b, 0x06, 0xe7, 0xd9, 0x4d, 0x60, 0x89,
+     0x1f, 0xf2, 0xeb, 0xdc, 0x5f, 0x4a, 0x31, 0x26, 0x3d, 0xad, 0x35, 0x0d, 0xb1, 0x6b, 0xe0, 0x27},
+};
 static const char LOW_ENTROPY_WARNING[] = "Compromised keys were detected and regenerated.";
 // Shown when a user tries to restore/set a known pre-2.8 low-entropy key: explains why the saved
 // key did not persist and that the node's identity (NodeNum == crc32(public_key)) changed with it.
@@ -121,8 +134,8 @@ DeviceState versions used to be defined in the .proto file but really only this 
 // NodeDatabase slim-schema legacy gate (NodeDB.cpp, `nodeDatabase.version < CUR_VER`),
 // so bumping it would wrongly re-run the v24 legacy decoder on already-migrated v25
 // node DBs. This watermark is stamped only onto channelFile.version / moduleConfig.version
-// once the opt-in migration has run. RESERVES 26 - the next real on-disk schema change
-// should raise DEVICESTATE_CUR_VER to 27, not 26.
+// once the opt-in migration has run, and onto fresh module defaults. RESERVES 26 - the next
+// real on-disk schema change should raise DEVICESTATE_CUR_VER to 27, not 26.
 #define POSITION_TELEMETRY_OPTIN_VER 26
 
 extern meshtastic_DeviceState devicestate;
@@ -364,6 +377,16 @@ class NodeDB
     bool saveToDisk(int saveWhat = SEGMENT_CONFIG | SEGMENT_MODULECONFIG | SEGMENT_DEVICESTATE | SEGMENT_CHANNELS |
                                    SEGMENT_NODEDATABASE);
 
+    /// Format the filesystem and write every segment back from RAM, for a filesystem that can no longer be written.
+    /// Records FLASH_CORRUPTION_RECOVERABLE if the segments land again, FLASH_CORRUPTION_UNRECOVERABLE if not.
+    /// @return true if every segment was saved again
+    bool formatAndResave();
+
+    /// Why formatAndResave() would not format now. LOW_POWER, FILE_TRANSFER and SETTINGS_LOADING clear on their own;
+    /// CONFIG_UNDECODED lasts the boot, RECENT_FORMAT the format backoff.
+    enum class FormatBlock : uint8_t { NONE, LOW_POWER, FILE_TRANSFER, SETTINGS_LOADING, CONFIG_UNDECODED, RECENT_FORMAT };
+    FormatBlock formatBlock() const;
+
     /// Write node changes that were deferred, at most once a minute. Called from the main loop.
     void saveNodeDatabaseIfDirty();
 
@@ -412,8 +435,14 @@ class NodeDB
     void updateTelemetry(uint32_t nodeId, const meshtastic_Telemetry &t, RxSource src = RX_SRC_RADIO);
 
     /** Update user info and channel for this node based on received user data.
-     * A known signer's identity is only learned when xeddsaSigned; defaults false so callers fail closed. */
-    bool updateUser(uint32_t nodeId, meshtastic_User &p, uint8_t channelIndex = 0, bool xeddsaSigned = false);
+     * A known signer's identity is only learned when xeddsaSigned; defaults false so callers fail closed.
+     * A PKI packet proves no channel key, so pkiEncrypted leaves the stored channel unchanged. */
+    bool updateUser(uint32_t nodeId, meshtastic_User &p, uint8_t channelIndex = 0, bool xeddsaSigned = false,
+                    bool pkiEncrypted = false);
+
+    /// The channel settings changed: a stored channel was proved under the old ones, so none counts until proved again.
+    /// @return true if the node database needs saving: a proof cleared now, or one cleared earlier not yet on disk.
+    bool forgetChannelProofs();
 
     /*
      * Sets a node either favorite or unfavorite. Returns true if the node ends
@@ -868,6 +897,10 @@ class NodeDB
     /// @return true if the save was successful
     bool saveToDiskNoRetry(int saveWhat);
 
+    /// Set once the constructor's loadFromDisk() returns. Before that, a resave would write defaults over segments
+    /// still on flash, so formatAndResave() waits.
+    bool settingsLoaded = false;
+
     bool saveChannelsToDisk();
     bool saveDeviceStateToDisk();
     bool saveNodeDatabaseToDisk();
@@ -962,24 +995,27 @@ extern uint32_t error_address;
 #define NODEINFO_BITFIELD_HEARD_SLOT_SHIFT 12
 #define NODEINFO_BITFIELD_HEARD_SLOT_BITS 12
 #define NODEINFO_BITFIELD_HEARD_SLOT_MASK (((1u << NODEINFO_BITFIELD_HEARD_SLOT_BITS) - 1) << NODEINFO_BITFIELD_HEARD_SLOT_SHIFT)
-// NAVARICO-V6 (30/09/2026) -- COLISION EVITADA CON MESHTASTIC 2.8.1. LEER ANTES DE TOCAR.
-// La 2.8.1 define el bit 11 como NODEINFO_BITFIELD_HAS_RF_HEAR ("oido de verdad por nuestra radio")
-// y los bits 12..23 como la HUELLA DEL SLOT en que se oyo. Nosotros teniamos el pestillo de
-// administrador verificado (IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN) EN EL BIT 11.
-// Si se hubieran pegado los defines de la 2.8.1 sin mover el nuestro, el pestillo habria quedado
-// ENCIMA de HAS_RF_HEAR: el firmware marcaría HAS_RF_HEAR (bit 11) en CADA nodo oido por radio, y
-// cualquiera de esos bits habria autorizado comandos de difusion como administrador verificado.
-// Es decir: un agujero de seguridad del tipo del hallazgo H9 de la auditoria.
-// SOLUCION: nuestro pestillo se mueve al bit 24, el primero que la 2.8.1 deja reservado
-// ("Bits 24..31 reserved for future single-bit flags"). Sigue siendo un bit LOCAL de cada nodo (el
-// mensaje User que viaja por radio NO lleva este campo), asi que su posicion no afecta a la malla.
-// EFECTO EN NODOS YA DESPLEGADOS, en la direccion SEGURA: un nodo que hoy estuviera marcado como
-// admin (bit 11) pasara a leerse como NO admin (bit 24 a cero) y tendra que volver a acreditarse
-// una vez. Se pierde autoridad, no se gana: nunca al reves.
-#define NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_SHIFT 24
+// Set when channel was learned from channel-encrypted traffic, which took that slot's key. Clear: the
+// channel is only the default 0, predates this bit (PKI NodeInfo used to set 0), or the channels changed since.
+#define NODEINFO_BITFIELD_CHANNEL_PROVEN_SHIFT 24
+#define NODEINFO_BITFIELD_CHANNEL_PROVEN_MASK (1u << NODEINFO_BITFIELD_CHANNEL_PROVEN_SHIFT)
+// Bits 25..31 reserved for future single-bit flags.
+// NAVARICO: marca LOCAL de administrador verificado. No viaja por radio. LEER ANTES DE FUSIONAR OTRA VERSION.
+// Meshtastic va ocupando estos bits y ya nos ha pisado dos veces: la 2.8.1 el 11 (HAS_RF_HEAR) y la 2.8.4 el 24
+// (CHANNEL_PROVEN). Si comparten bit, cualquier nodo oido por radio pasaria por administrador marcado. Por eso va en
+// el 31, el ultimo que alcanzara la numeracion oficial.
+// La marca NO se copia del bit 24 al actualizar: viniendo de una 2.8.4 oficial seria una prueba de canal. Tras subir
+// desde la V6.1 el administrador queda sin marca hasta su primer mensaje directo (PKI); hasta entonces los comandos por
+// canal se rechazan en silencio.
+// Un nodo con la marca vieja en el 24 se lee como canal probado; solo lo mira Store & Forward (ESP32) y se corrige solo.
+#define NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_SHIFT 31
 #define NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_MASK (1u << NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_SHIFT)
 
 // Convenience accessors so call sites read like the old struct fields.
+inline bool nodeInfoLiteChannelProven(const meshtastic_NodeInfoLite *n)
+{
+    return n && (n->bitfield & NODEINFO_BITFIELD_CHANNEL_PROVEN_MASK);
+}
 inline bool nodeInfoLiteHasUser(const meshtastic_NodeInfoLite *n)
 {
     return n && (n->bitfield & NODEINFO_BITFIELD_HAS_USER_MASK);

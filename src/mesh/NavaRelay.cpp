@@ -110,6 +110,16 @@ bool set(const Settings &s)
     return true;
 }
 
+bool resave()
+{
+    static const Settings defaults = {};
+    if (memcmp(&current, &defaults, sizeof(current)) == 0)
+        return true;
+    unsaved = true; // obliga a set() a escribir aunque no cambie nada
+    const Settings copy = current;
+    return set(copy);
+}
+
 void reset()
 {
 #ifdef NAVA_EXPERIMENTAL

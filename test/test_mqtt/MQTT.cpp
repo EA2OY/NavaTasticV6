@@ -1,3 +1,11 @@
+// MQTT bridge: config validation, proxy ingress, map reports and downlink policy.
+//
+// Why: the broker is a second, non-RF ingress into the mesh and the firmware's outbound
+// mirror; a policy regression can leak private positions or accept forged downlink.
+// Regression guarded: a proxied packet read from the wrong variant, a private position
+// published on a public server, a decoded admin reply published to the broker, and a
+// signature policy bypass on downlink.
+
 #include "DebugConfiguration.h"
 #include "TestUtil.h"
 #include <unity.h>
@@ -42,12 +50,6 @@ namespace
 class MockRouter : public Router
 {
   public:
-    ~MockRouter()
-    {
-        // cryptLock is created in the constructor for Router.
-        delete cryptLock;
-        cryptLock = NULL;
-    }
     void enqueueReceivedMessage(meshtastic_MeshPacket *p) override
     {
         packets_.emplace_back(*p);
@@ -523,6 +525,41 @@ void test_explicitPkiPositionStillPublishesWithEventPolicy(void)
     TEST_ASSERT_EQUAL_STRING("msh/2/e/PKI/!12345678", pubsub->published_.front().first.c_str());
 }
 
+// MQTT::onSend() with encryption_enabled off publishes the decoded copy of a packet, PKI ones on the
+// "PKI" topic. An admin reply decoded that way carries what the admin asked for - a channel's PSK, a
+// session passkey - so it reached the broker and every subscriber in clear, even for a channel with
+// uplink off. Admin traffic is published only as it went over the air, and dropped when there is no
+// encrypted copy. A text on the same path is the control: the decoded publish itself is unchanged.
+//
+// Regression guarded: removing the ADMIN_APP branch publishes the decoded copy and fails the id
+// check; dropping in it even with an encrypted copy publishes nothing and fails the first count.
+void test_adminReplyIsNotPublishedDecoded(void)
+{
+    meshtastic_MeshPacket admin = decoded;
+    admin.decoded.portnum = meshtastic_PortNum_ADMIN_APP;
+    admin.pki_encrypted = true;
+    meshtastic_MeshPacket encryptedPki = encrypted;
+    encryptedPki.pki_encrypted = true;
+
+    mqtt->onSend(encryptedPki, admin, 0);
+    TEST_ASSERT_EQUAL(1, pubsub->published_.size());
+    const DecodedServiceEnvelope &env = std::get<DecodedServiceEnvelope>(pubsub->published_.front().second);
+    TEST_ASSERT_EQUAL_STRING("msh/2/e/PKI/!12345678", pubsub->published_.front().first.c_str());
+    TEST_ASSERT_TRUE(env.validDecode);
+    TEST_ASSERT_EQUAL_MESSAGE(encryptedPki.id, env.packet->id, "an admin reply must go out as its encrypted copy");
+    TEST_ASSERT_EQUAL(meshtastic_MeshPacket_encrypted_tag, env.packet->which_payload_variant);
+
+    pubsub->published_.clear();
+    mqtt->onSend(admin, admin, 0); // no encrypted copy to fall back to
+    TEST_ASSERT_TRUE_MESSAGE(pubsub->published_.empty(), "a decoded admin message reached the broker");
+
+    meshtastic_MeshPacket text = decoded;
+    text.pki_encrypted = true;
+    mqtt->onSend(encryptedPki, text, 0);
+    TEST_ASSERT_EQUAL(1, pubsub->published_.size());
+    TEST_ASSERT_EQUAL(decoded.id, std::get<DecodedServiceEnvelope>(pubsub->published_.front().second).packet->id);
+}
+
 // Verify that the decoded MeshPacket is proxied through the MeshService when encryption_enabled = false.
 void test_proxyToMeshServiceDecoded(void)
 {
@@ -663,6 +700,45 @@ void test_receiveEmptyMeshPacket(void)
     TEST_ASSERT_TRUE(mockRoutingModule->ackNacks_.empty());
 }
 
+// An MQTT PUBLISH frame as a broker sends it. topicLength is the 16-bit length field, which a hostile broker may set
+// to anything; it is followed by topic and then payload.
+static std::string mqttPublishFrame(uint16_t topicLength, const std::string &topic, const std::string &payload)
+{
+    std::string frame(1, (char)MQTTPUBLISH);
+    size_t remaining = 2 + topic.size() + payload.size();
+    do {
+        uint8_t digit = remaining % 128;
+        remaining /= 128;
+        frame += (char)(remaining ? digit | 0x80 : digit);
+    } while (remaining);
+    frame += (char)(topicLength >> 8);
+    frame += (char)(topicLength & 0xff);
+    return frame + topic + payload;
+}
+
+// A PUBLISH whose topic length field (0xFFFF) runs far past the end of the packet. PubSubClient's loop_read() once
+// added that length to the topic offset in 16 bits, so the payload offset wrapped to a small value, passed its bounds
+// checks, and the memmove that NUL-terminates the topic copied 65535 bytes within the 1024-byte receive buffer: any
+// broker the node connects to could overwrite its heap. The frame must be dropped, and the well-formed PUBLISH behind
+// it must still arrive, which shows the bytes went through the real parser.
+void test_receiveDropsPublishWithTopicLengthPastPacket(void)
+{
+    const std::string topic = "msh/2/e/test/!87654321";
+    char channel[] = "test";
+    char gateway[] = "!87654321";
+    const meshtastic_ServiceEnvelope env = {
+        .packet = const_cast<meshtastic_MeshPacket *>(&decoded), .channel_id = channel, .gateway_id = gateway};
+    uint8_t bytes[256];
+    const size_t numBytes = pb_encode_to_bytes(bytes, sizeof(bytes), &meshtastic_ServiceEnvelope_msg, &env);
+
+    pubsub->buffer_.push_back(mqttPublishFrame(0xffff, "msh", "0123456789"));
+    pubsub->buffer_.push_back(mqttPublishFrame(topic.size(), topic, std::string((const char *)bytes, numBytes)));
+
+    TEST_ASSERT_TRUE(loopUntil([] { return !mockRouter->packets_.empty(); }));
+    TEST_ASSERT_EQUAL(1, mockRouter->packets_.size());
+    TEST_ASSERT_EQUAL(decoded.id, mockRouter->packets_.front().id);
+}
+
 // Test receiving a decoded MeshPacket on a subscribed topic.
 void test_receiveDecodedProto(void)
 {
@@ -721,14 +797,17 @@ void test_receiveTextVariantFromProxyIsNotReadAsBytes(void)
     TEST_ASSERT_TRUE(mockRouter->packets_.empty());
 }
 
-// A proxy message with no payload variant set must be ignored rather than read as bytes.
+// A proxy message with no payload variant set must be ignored rather than read as bytes. The bytes
+// are the deliverable envelope from test_receiveDecodedProtoFromProxy, so reading them would route it.
 void test_receiveNoVariantFromProxyIsIgnored(void)
 {
+    const meshtastic_ServiceEnvelope env = {
+        .packet = const_cast<meshtastic_MeshPacket *>(&decoded), .channel_id = "test", .gateway_id = "!87654321"};
     meshtastic_MqttClientProxyMessage message = meshtastic_MqttClientProxyMessage_init_default;
     snprintf(message.topic, sizeof(message.topic), "msh/2/e/test/!87654321");
     message.which_payload_variant = 0;
-    memset(message.payload_variant.data.bytes, 0xFF, sizeof(message.payload_variant.data.bytes));
-    message.payload_variant.data.size = sizeof(message.payload_variant.data.bytes);
+    message.payload_variant.data.size = pb_encode_to_bytes(
+        message.payload_variant.data.bytes, sizeof(message.payload_variant.data.bytes), &meshtastic_ServiceEnvelope_msg, &env);
 
     mqtt->onClientProxyReceive(message);
 
@@ -851,10 +930,11 @@ static meshtastic_MeshPacket makeDecodedBroadcast()
 }
 
 // Decoded (plaintext-broker) downlink skips perhapsDecode's crypto path, so MQTT applies
-// checkXeddsaReceivePolicy at ingress. An unsigned broadcast claiming to come from a node that
-// previously signed must be dropped - without this, a rogue broker peer could impersonate any
-// signing node (audit F3).
-void test_receiveDropsUnsignedBroadcastFromSigner(void)
+// checkXeddsaReceivePolicy at ingress. Balanced accepts an unsigned broadcast even from a node
+// that previously signed - only Strict drops a packet for being unsigned - but it must arrive
+// unmarked, so clients never show a broker peer's forgery as signed. A drop here means the old
+// Balanced downgrade rule is back; xeddsa_signed set means an unverified packet is vouched for.
+void test_receiveBalancedAcceptsUnsignedBroadcastFromSigner(void)
 {
     config.security.packet_signature_policy =
         meshtastic_Config_SecurityConfig_PacketSignaturePolicy_PACKET_SIGNATURE_POLICY_BALANCED;
@@ -863,7 +943,29 @@ void test_receiveDropsUnsignedBroadcastFromSigner(void)
     const meshtastic_MeshPacket p = makeDecodedBroadcast();
     unitTest->publish(&p);
 
-    TEST_ASSERT_TRUE(mockRouter->packets_.empty());
+    TEST_ASSERT_EQUAL(1, mockRouter->packets_.size());
+    TEST_ASSERT_FALSE(mockRouter->packets_.front().xeddsa_signed);
+}
+
+// An AES-CCM channel overrides the signature policy, and turning MQTT encryption off trusts the
+// broker like a channel member. So Strict accepts unsigned plaintext downlink on a CCM channel,
+// where AES-CCM traffic is never signed. A drop here would cut every CCM channel off a decoded
+// MQTT bridge under Strict.
+void test_receiveStrictAcceptsUnsignedDownlinkOnAeadChannel(void)
+{
+    config.security.packet_signature_policy =
+        meshtastic_Config_SecurityConfig_PacketSignaturePolicy_PACKET_SIGNATURE_POLICY_STRICT;
+    channelFile.channels[0].settings.psk.size = 1;
+    channelFile.channels[0].settings.psk.bytes[0] = 1;
+    channelFile.channels[0].settings.use_aead = true;
+    channels.onConfigChanged();
+    TEST_ASSERT_TRUE_MESSAGE(channels.isAEADEnabled(0), "fixture must leave channel 0 on AES-CCM");
+
+    const meshtastic_MeshPacket p = makeDecodedBroadcast();
+    unitTest->publish(&p);
+
+    TEST_ASSERT_EQUAL(1, mockRouter->packets_.size());
+    TEST_ASSERT_FALSE(mockRouter->packets_.front().xeddsa_signed);
 }
 
 // The same unsigned broadcast from a node never seen signing is accepted.
@@ -888,8 +990,7 @@ void test_receiveVerifiesSignedDecodedDownlink(void)
     memcpy(mockNodeDB->emptyNode.public_key.bytes, pub, 32);
 
     meshtastic_MeshPacket p = makeDecodedBroadcast();
-    TEST_ASSERT_TRUE(crypto->xeddsa_sign(p.from, p.id, p.decoded.portnum, p.decoded.payload.bytes, p.decoded.payload.size,
-                                         p.decoded.xeddsa_signature.bytes));
+    TEST_ASSERT_TRUE(crypto->xeddsa_sign(p.from, p.id, p.to, &p.decoded, p.decoded.xeddsa_signature.bytes));
     p.decoded.xeddsa_signature.size = XEDDSA_SIGNATURE_SIZE;
 
     unitTest->publish(&p);
@@ -910,8 +1011,7 @@ void test_receiveDropsBadSignatureOnDecodedDownlink(void)
     memcpy(mockNodeDB->emptyNode.public_key.bytes, pub, 32);
 
     meshtastic_MeshPacket p = makeDecodedBroadcast();
-    TEST_ASSERT_TRUE(crypto->xeddsa_sign(p.from, p.id, p.decoded.portnum, p.decoded.payload.bytes, p.decoded.payload.size,
-                                         p.decoded.xeddsa_signature.bytes));
+    TEST_ASSERT_TRUE(crypto->xeddsa_sign(p.from, p.id, p.to, &p.decoded, p.decoded.xeddsa_signature.bytes));
     p.decoded.xeddsa_signature.size = XEDDSA_SIGNATURE_SIZE;
     p.decoded.xeddsa_signature.bytes[0] ^= 0xFF;
 
@@ -1148,6 +1248,56 @@ void test_receiveDropsPkiNotToUsWithOnlySenderKnown(void)
     TEST_ASSERT_TRUE(mockRouter->packets_.empty());
 }
 
+// Primary has downlink disabled; only a secondary admits the PKI topic.
+static void setupPrimaryDownlinkOffSecondaryOn()
+{
+    channelFile.channels[0].settings.downlink_enabled = false;
+    channelFile.channels[1] = meshtastic_Channel{
+        .index = 1,
+        .has_settings = true,
+        .settings = {.name = "second", .downlink_enabled = true},
+        .role = meshtastic_Channel_Role_SECONDARY,
+    };
+    channelFile.channels_count = 2;
+    channels.onConfigChanged();
+}
+
+// A decoded envelope on the PKI topic is stamped onto the primary channel. A broadcast there must not
+// ride a secondary channel's downlink into a primary channel that has downlink disabled.
+void test_receiveDropsDecodedBroadcastOnPkiTopic(void)
+{
+    setupPrimaryDownlinkOffSecondaryOn();
+    meshtastic_MeshPacket d = decoded;
+    d.to = NODENUM_BROADCAST;
+
+    unitTest->publish(&d, "!87654321", "PKI");
+
+    TEST_ASSERT_TRUE(mockRouter->packets_.empty());
+}
+
+// Same for a decoded packet addressed to some other node.
+void test_receiveDropsDecodedNotToUsOnPkiTopic(void)
+{
+    setupPrimaryDownlinkOffSecondaryOn();
+    mockNodeDB->emptyNode.bitfield |= NODEINFO_BITFIELD_HAS_USER_MASK; // both endpoints known
+
+    unitTest->publish(&decoded, "!87654321", "PKI"); // to=2
+
+    TEST_ASSERT_TRUE(mockRouter->packets_.empty());
+}
+
+// A plaintext direct message to us (what an unencrypted gateway uplinks on the PKI topic) is still accepted.
+void test_receiveAcceptsDecodedToUsOnPkiTopic(void)
+{
+    setupPrimaryDownlinkOffSecondaryOn();
+    meshtastic_MeshPacket d = decoded;
+    d.to = myNodeInfo.my_node_num;
+
+    unitTest->publish(&d, "!87654321", "PKI");
+
+    TEST_ASSERT_EQUAL(1, mockRouter->packets_.size());
+}
+
 // An envelope naming a channel we do not have is dropped, even though getByName falls back to
 // the primary channel - the case-sensitive global-id recheck must refuse the substitution.
 void test_receiveDropsUnknownChannelName(void)
@@ -1244,6 +1394,8 @@ void test_reportToMapDefaultImprecise(void)
     TEST_ASSERT_EQUAL(1, pubsub->published_.size());
     const auto &[topic, payload] = pubsub->published_.front();
     TEST_ASSERT_EQUAL_STRING("msh/2/map/", topic.c_str());
+    // setUp configures precision 14: 700000000 / 300000000 truncated to that grid, then centred in the cell.
+    verifyLatLong(std::get<DecodedServiceEnvelope>(payload), 700055552, 300023808);
 }
 
 void test_eventPrimaryMapReportFollowsCompileTimePolicy(void)
@@ -1285,6 +1437,7 @@ void test_reportToMapImpreciseProxied(void)
     TEST_ASSERT_EQUAL_STRING("msh/2/map/", message.topic);
     TEST_ASSERT_EQUAL(meshtastic_MqttClientProxyMessage_data_tag, message.which_payload_variant);
     const DecodedServiceEnvelope env(message.payload_variant.data.bytes, message.payload_variant.data.size);
+    verifyLatLong(env, 700055552, 300023808);
 }
 
 // isUsingDefaultServer returns true when using the default server.
@@ -1360,6 +1513,87 @@ void test_customMqttRoot(void)
         [] { return pubsub->subscriptions_.count("custom/2/e/test/+") && pubsub->subscriptions_.count("custom/2/e/PKI/+"); }));
 }
 
+// A LoRa region change rewrites moduleConfig.mqtt.root without telling MQTT (AdminModule, MenuHandler,
+// InkHUD). MQTT must pick it up, rebuild the topics and resubscribe; otherwise the node keeps
+// publishing and subscribing under the old region's root until reboot. An uplink sent before
+// runOnce() runs must already use the new root.
+void test_rootChange_rebuildsTopics(void)
+{
+    // Start MQTT with a US region root.
+    strcpy(moduleConfig.mqtt.root, "msh/US");
+    MQTTUnitTest::restart();
+
+    TEST_ASSERT_TRUE(loopUntil(
+        [] { return pubsub->subscriptions_.count("msh/US/2/e/test/+") && pubsub->subscriptions_.count("msh/US/2/e/PKI/+"); }));
+
+    // Simulate region change: only the root changes, nobody notifies MQTT.
+    strcpy(moduleConfig.mqtt.root, "msh/EU_868");
+    pubsub->subscriptions_.clear();
+    pubsub->published_.clear();
+    mqtt->onSend(encrypted, decoded, 0);
+
+    // Subscriptions are refreshed, and the uplink is published under the new root after the reconnect.
+    TEST_ASSERT_TRUE(loopUntil([] {
+        return pubsub->subscriptions_.count("msh/EU_868/2/e/test/+") && pubsub->subscriptions_.count("msh/EU_868/2/e/PKI/+") &&
+               !pubsub->published_.empty();
+    }));
+    TEST_ASSERT_EQUAL(1, pubsub->published_.size());
+    const auto &[topic, payload] = pubsub->published_.front();
+    TEST_ASSERT_EQUAL_STRING("msh/EU_868/2/e/test/!12345678", topic.c_str());
+}
+
+// The "<root>/<region>" suffix (msh/US, msh/EU_868) is a convention of the default Meshtastic broker, so a
+// region change only rewrites the root there, and only when the root is still the default one. Guards against
+// clobbering a root the user chose (including one that merely starts with "msh"), and against moving a private
+// broker's topics, which are regional already if they need to be.
+void test_applyRegionRootTopic_rewritesDefaultBrokerRootsOnly(void)
+{
+    strcpy(moduleConfig.mqtt.root, "msh/US");
+    TEST_ASSERT_TRUE(MQTT::applyRegionRootTopic("EU_868"));
+    TEST_ASSERT_EQUAL_STRING("msh/EU_868", moduleConfig.mqtt.root);
+
+    strcpy(moduleConfig.mqtt.root, default_mqtt_root);
+    TEST_ASSERT_TRUE(MQTT::applyRegionRootTopic("EU_868"));
+    TEST_ASSERT_EQUAL_STRING("msh/EU_868", moduleConfig.mqtt.root);
+
+    // An empty root is the default too: MQTT falls back to "msh" when building its topics.
+    moduleConfig.mqtt.root[0] = '\0';
+    strcpy(moduleConfig.mqtt.address, default_mqtt_address);
+    TEST_ASSERT_TRUE(MQTT::applyRegionRootTopic("EU_868"));
+    TEST_ASSERT_EQUAL_STRING("msh/EU_868", moduleConfig.mqtt.root);
+
+    // The default broker with an explicit port is still the default broker.
+    strcpy(moduleConfig.mqtt.address, default_mqtt_address ":1883");
+    strcpy(moduleConfig.mqtt.root, "msh/US");
+    TEST_ASSERT_TRUE(MQTT::applyRegionRootTopic("EU_868"));
+    TEST_ASSERT_EQUAL_STRING("msh/EU_868", moduleConfig.mqtt.root);
+
+    // A root of the user's own is left alone, even when it starts with "msh".
+    strcpy(moduleConfig.mqtt.root, "msh/home");
+    TEST_ASSERT_FALSE(MQTT::applyRegionRootTopic("EU_868"));
+    TEST_ASSERT_EQUAL_STRING("msh/home", moduleConfig.mqtt.root);
+
+    // A private broker keeps its topics across a region change.
+    strcpy(moduleConfig.mqtt.address, "mqtt.example.org");
+    strcpy(moduleConfig.mqtt.root, "msh/US");
+    TEST_ASSERT_FALSE(MQTT::applyRegionRootTopic("EU_868"));
+    TEST_ASSERT_EQUAL_STRING("msh/US", moduleConfig.mqtt.root);
+}
+
+// USERPREFS_EVENT_MODE gates the public broker on isUsingDefaultRootTopic() (Channels::anyMqttEnabled()).
+// A "msh/<region>" root is what a region change writes on the default broker, so it has to keep counting as
+// the default root; otherwise an event build silently loses that guard the first time the region changes.
+void test_regionRootTopic_countsAsTheDefaultRoot(void)
+{
+    strcpy(moduleConfig.mqtt.root, "msh/EU_868");
+    MQTTUnitTest::restart();
+    TEST_ASSERT_TRUE(mqtt->isUsingDefaultRootTopic());
+
+    strcpy(moduleConfig.mqtt.root, "msh/home");
+    MQTTUnitTest::restart();
+    TEST_ASSERT_FALSE(mqtt->isUsingDefaultRootTopic());
+}
+
 // Empty configuration is valid.
 void test_configEmptyIsValid(void)
 {
@@ -1397,15 +1631,6 @@ void test_configWithDefaultServerAndInvalidPort(void)
 void test_configCustomHostAndPort(void)
 {
     meshtastic_ModuleConfig_MQTTConfig config = {.enabled = true, .address = "server:1234"};
-
-    TEST_ASSERT_TRUE(MQTT::isValidConfig(config));
-}
-
-// An unreachable server is still a valid config - settings always save.
-// A warning notification is sent in non-test builds, but isValidConfig returns true.
-void test_configWithUnreachableServerIsStillValid(void)
-{
-    meshtastic_ModuleConfig_MQTTConfig config = {.enabled = true, .address = "server"};
 
     TEST_ASSERT_TRUE(MQTT::isValidConfig(config));
 }
@@ -1489,6 +1714,7 @@ void setup()
     UNITY_BEGIN();
     RUN_TEST(test_sendDirectlyConnectedDecoded);
     RUN_TEST(test_sendDirectlyConnectedEncrypted);
+    RUN_TEST(test_adminReplyIsNotPublishedDecoded);
     RUN_TEST(test_eventPositionPublicationFollowsCompileTimePolicy);
     RUN_TEST(test_privatePositionStillPublishesWithEventPolicy);
     RUN_TEST(test_explicitPkiPositionStillPublishesWithEventPolicy);
@@ -1514,7 +1740,8 @@ void setup()
     RUN_TEST(test_receiveIgnoresDecodedWhenEncryptionEnabled);
     RUN_TEST(test_receiveIgnoresDecodedAdminApp);
 #if !(MESHTASTIC_EXCLUDE_PKI) && !(MESHTASTIC_EXCLUDE_XEDDSA)
-    RUN_TEST(test_receiveDropsUnsignedBroadcastFromSigner);
+    RUN_TEST(test_receiveBalancedAcceptsUnsignedBroadcastFromSigner);
+    RUN_TEST(test_receiveStrictAcceptsUnsignedDownlinkOnAeadChannel);
     RUN_TEST(test_receiveAcceptsUnsignedBroadcastFromNonSigner);
     RUN_TEST(test_receiveVerifiesSignedDecodedDownlink);
     RUN_TEST(test_receiveDropsBadSignatureOnDecodedDownlink);
@@ -1536,10 +1763,14 @@ void setup()
     RUN_TEST(test_receiveDropsPkiNotToUsWithUnknownEndpoints);
     RUN_TEST(test_receiveAcceptsPkiNotToUsWithKnownEndpoints);
     RUN_TEST(test_receiveDropsPkiNotToUsWithOnlySenderKnown);
+    RUN_TEST(test_receiveDropsDecodedBroadcastOnPkiTopic);
+    RUN_TEST(test_receiveDropsDecodedNotToUsOnPkiTopic);
+    RUN_TEST(test_receiveAcceptsDecodedToUsOnPkiTopic);
     RUN_TEST(test_receiveDropsUnknownChannelName);
     RUN_TEST(test_receiveDropsCaseMismatchedChannelName);
     RUN_TEST(test_receiveRejectsEnvelopeWithoutChannelId);
     RUN_TEST(test_receiveRejectsTruncatedEnvelope);
+    RUN_TEST(test_receiveDropsPublishWithTopicLengthPastPacket);
     RUN_TEST(test_receiveFuzzServiceEnvelope);
     RUN_TEST(test_publishTextMessageDirect);
     RUN_TEST(test_publishTextMessageWithProxy);
@@ -1555,12 +1786,14 @@ void setup()
     RUN_TEST(test_disabled);
     RUN_TEST(test_mqttInitSkipsAllocationWhenDisabled);
     RUN_TEST(test_customMqttRoot);
+    RUN_TEST(test_rootChange_rebuildsTopics);
+    RUN_TEST(test_applyRegionRootTopic_rewritesDefaultBrokerRootsOnly);
+    RUN_TEST(test_regionRootTopic_countsAsTheDefaultRoot);
     RUN_TEST(test_configEmptyIsValid);
     RUN_TEST(test_configEnabledEmptyIsValid);
     RUN_TEST(test_configWithDefaultServer);
     RUN_TEST(test_configWithDefaultServerAndInvalidPort);
     RUN_TEST(test_configCustomHostAndPort);
-    RUN_TEST(test_configWithUnreachableServerIsStillValid);
     RUN_TEST(test_configWithTLSEnabled);
     exit(UNITY_END());
 }

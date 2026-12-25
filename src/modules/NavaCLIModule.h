@@ -15,7 +15,7 @@
 // Bump manual en CADA release (visible en el commit). Se muestra en /nava status
 // y en el aviso [Boot]; permite saber por radio que version lleva un nodo.
 #ifndef NAVATASTIC_BUILD
-#define NAVATASTIC_BUILD "NavaTastic V6.1" // V6.1 = 2.8.3 (23/12/2026) | bump manual por release: V3 (4.3.2) -> V4 (4.3.3) -> V5 (4.3.4+, publicacion 29/08) -> V5.1 (09/09) -> NavaTastic V6 (23/09, base Meshtastic 2.8.0)
+#define NAVATASTIC_BUILD "NavaTastic V6.2" // V6.2 = 2.8.4 (25/12/2026) | V6.1 = 2.8.3 (23/12/2026) | bump manual por release: V3 (4.3.2) -> V4 (4.3.3) -> V5 (4.3.4+, publicacion 29/08) -> V5.1 (09/09) -> NavaTastic V6 (23/09, base Meshtastic 2.8.0)
 #endif
 
 // NAVARICO V5 (NAV8): formato atómico con validación CRC32 y protección spiLock.
@@ -214,6 +214,8 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
     static bool peekWasInSleep();
     static uint16_t peekVbatCutoff(); // corte guardado, sin crear el modulo (pre-check de arranque)
     static void navaSetWasInSleep(bool on);
+    static bool settingsInRam();     // los ficheros de /nava ya estan leidos (primer tick)
+    static bool resaveAfterFormat(); // reescribe desde RAM los ficheros de /nava que borra un formateo (NodeDB)
     static void navaSetVivoPending();
     static bool navaGetVivoPending();
     static void navaSetReservaPending();
@@ -340,7 +342,7 @@ class NavaCLIModule : public SinglePortModule, public concurrency::OSThread
     // Carga/Guardado de parámetros
     ResiliencePrefs prefs;
     void loadResiliencePrefs();
-    void saveResiliencePrefs();
+    bool saveResiliencePrefs(); // false = no quedo escrito
 
     // NAVARICO F20: restauración y adopción de claves admin
     void applyPersistedAdminKeys();
