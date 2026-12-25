@@ -171,7 +171,7 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 | :--- | :--- | :--- | :--- |
 | ✅ **V5.3.1** | Meshtastic 2.7.26 | **Repetidores de verdad.** Duerme y despierta bien | [Release](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (sale elegida) |
 | 🧪 **V6.2 beta** | Meshtastic 2.8.4 | Pruebas en casa y en banco. Las Heltec V3 y V4, sin despertar por batería | [Release y changelog](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
-| ⚠️ **V6.1 experimental** | Meshtastic 2.8.3 | 39 placas más, **sin probar en ninguna**. Solo para quien quiera ayudar a probarlas | [Release y lista de placas](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-experimental1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
+| ⚠️ **V6.2 experimental** | Meshtastic 2.8.4 | 38 placas más, **sin probar en ninguna**. Solo para quien quiera ayudar a probarlas | [Release y lista de placas](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-experimental1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
 | ⛔ **V6** | Meshtastic 2.8.0 | Sustituida por la V6.2. Ya no está en el flasher | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6) |
 
 **Novedades de la V6.2**
@@ -206,7 +206,7 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 > **Las Heltec V3 y V4 no llevan la resiliencia solar.** Tienen los comandos `/nava`, pero su chip no puede vigilar la batería mientras duerme. Por debajo de unos 3,4 V se duermen y **no vuelven solas al recargarse**: hay que pulsar el botón. Tampoco tienen `storm`. Van bien en casa o con alimentación fija; para el monte, usa una placa nRF52840.
 
 > [!CAUTION]
-> **¿Tu placa no está en la tabla?** Hay una [descarga experimental](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-experimental1) para 39 placas nRF52840 más (RAK, T-Echo, Heltec, Wio Tracker, T1000-E…). **Nadie las ha probado en una placa real**: puede que alguna no arranque. No la pongas en el monte.
+> **¿Tu placa no está en la tabla?** Hay una [descarga experimental](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-experimental1) para 38 placas nRF52840 más (RAK, T-Echo, Heltec, Wio Tracker, T1000-E…). **Nadie las ha probado en una placa real**: puede que alguna no arranque. No la pongas en el monte.
 
 ## 🚀 Instalar
 
@@ -381,7 +381,7 @@ A node that already ran NavaTastic keeps everything. One coming from official Me
 
 **Boards:** Faketec, Promicro + E22P, Xiao Kit i2c, Xiao + E22P, Seed Solar Node P1, Heltec T114 and Heltec V3/V4. The Heltec V3/V4 (ESP32-S3) have the `/nava` commands but **no solar resilience**: below about 3.4 V they sleep and do not come back by themselves when recharged. DIY builds need a 1 MΩ + 1 MΩ battery divider.
 
-**Experimental boards:** there is a [separate download](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-experimental1) for 39 more nRF52840 boards (RAK, T-Echo, Heltec, Wio Tracker, T1000-E…). **None has been tested on real hardware**, so some may not boot. For testing at home only.
+**Experimental boards:** there is a [separate download](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-experimental1) for 38 more nRF52840 boards (RAK, T-Echo, Heltec, Wio Tracker, T1000-E…). **None has been tested on real hardware**, so some may not boot. For testing at home only.
 
 **Manuals** (with an English section): [`/nava` commands](docs/pdf/Manual_NavaTastic.pdf) · [use and installation](docs/pdf/Manual_uso_NavaTastic.pdf)
 
