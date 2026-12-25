@@ -44,6 +44,8 @@ void load();
 const Settings &get();
 /// Aplica y guarda. Si no cambia nada, no toca la flash. false = no se pudo guardar (queda aplicado en RAM).
 bool set(const Settings &s);
+/// Vuelve a escribir los ajustes tras un formateo. Si son los de serie no hace falta fichero.
+bool resave();
 /// Borra los ajustes y su fichero (wipe / full_reset).
 void reset();
 

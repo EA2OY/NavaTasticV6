@@ -1000,20 +1000,14 @@ extern uint32_t error_address;
 #define NODEINFO_BITFIELD_CHANNEL_PROVEN_SHIFT 24
 #define NODEINFO_BITFIELD_CHANNEL_PROVEN_MASK (1u << NODEINFO_BITFIELD_CHANNEL_PROVEN_SHIFT)
 // Bits 25..31 reserved for future single-bit flags.
-// NAVARICO-V6 (30/09/2026) -- COLISION EVITADA CON MESHTASTIC 2.8.1. LEER ANTES DE TOCAR.
-// La 2.8.1 define el bit 11 como NODEINFO_BITFIELD_HAS_RF_HEAR ("oido de verdad por nuestra radio")
-// y los bits 12..23 como la HUELLA DEL SLOT en que se oyo. Nosotros teniamos el pestillo de
-// administrador verificado (IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN) EN EL BIT 11.
-// Si se hubieran pegado los defines de la 2.8.1 sin mover el nuestro, el pestillo habria quedado
-// ENCIMA de HAS_RF_HEAR: el firmware marcaría HAS_RF_HEAR (bit 11) en CADA nodo oido por radio, y
-// cualquiera de esos bits habria autorizado comandos de difusion como administrador verificado.
-// Es decir: un agujero de seguridad del tipo del hallazgo H9 de la auditoria.
-// SOLUCION: nuestro pestillo se mueve al bit 24, el primero que la 2.8.1 deja reservado
-// ("Bits 24..31 reserved for future single-bit flags"). Sigue siendo un bit LOCAL de cada nodo (el
-// mensaje User que viaja por radio NO lleva este campo), asi que su posicion no afecta a la malla.
-// EFECTO EN NODOS YA DESPLEGADOS, en la direccion SEGURA: un nodo que hoy estuviera marcado como
-// admin (bit 11) pasara a leerse como NO admin (bit 24 a cero) y tendra que volver a acreditarse
-// una vez. Se pierde autoridad, no se gana: nunca al reves.
+// NAVARICO: marca LOCAL de administrador verificado. No viaja por radio. LEER ANTES DE FUSIONAR OTRA VERSION.
+// Meshtastic va ocupando estos bits y ya nos ha pisado dos veces: la 2.8.1 el 11 (HAS_RF_HEAR) y la 2.8.4 el 24
+// (CHANNEL_PROVEN). Si comparten bit, cualquier nodo oido por radio pasaria por administrador marcado. Por eso va en
+// el 31, el ultimo que alcanzara la numeracion oficial.
+// La marca NO se copia del bit 24 al actualizar: viniendo de una 2.8.4 oficial seria una prueba de canal. Tras subir
+// desde la V6.1 el administrador queda sin marca hasta su primer mensaje directo (PKI); hasta entonces los comandos por
+// canal se rechazan en silencio.
+// Un nodo con la marca vieja en el 24 se lee como canal probado; solo lo mira Store & Forward (ESP32) y se corrige solo.
 #define NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_SHIFT 31
 #define NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_MASK (1u << NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_SHIFT)
 

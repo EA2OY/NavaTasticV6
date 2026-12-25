@@ -1,5 +1,5 @@
 ---
-title: "Manual de Uso — NavaTastic V6.1"
+title: "Manual de Uso — NavaTastic V6.2"
 subtitle: "Desarrollo optimizado para infraestructura solar en ubicaciones de difícil acceso"
 author: "Modificación inicial por JBAU92 · Desarrollo continuado por EA2OY"
 date: "Septiembre 2026"
@@ -8,9 +8,9 @@ toc: true
 toc-title: "Índice"
 ---
 
-# Manual de Uso — NavaTastic V6.1
+# Manual de Uso — NavaTastic V6.2
 
-> **NavaTastic V6.1** va sobre **Meshtastic 2.8.3** (la V5.3.1 iba sobre 2.7.26). El manejo del nodo es el
+> **NavaTastic V6.2** va sobre **Meshtastic 2.8.4** (la V5.3.1 iba sobre 2.7.26). El manejo del nodo es el
 > mismo; esto es lo que cambia y conviene saber:
 >
 > - **Placas**: se añaden **Heltec V3** y **Heltec V4** (ESP32-S3) a las que ya había. En total **8 placas
@@ -61,7 +61,7 @@ Kit i2c+E22P**; en pruebas de campo en **Seed Solar P1, Heltec T114 y Heltec V3/
 ### Arquitecturas Soportadas
 
 **8 placas, 16 firmwares**: cada placa se compila en dos ramas (R1IG Clientes y R2IG Routers).
-Todas van sobre **Meshtastic 2.8.3**.
+Todas van sobre **Meshtastic 2.8.4**.
 
 | Variante | Hardware | Radio / Notas |
 | :--- | :--- | :--- |
@@ -467,7 +467,7 @@ El **Botón del Pánico** permite a un administrador mover todos los repetidores
 # NavaTastic User Manual — V6 (English)
 
 > English translation of the Spanish manual above. **The Spanish original is the authoritative
-> version.** This is **NavaTastic V6.1**, built on **Meshtastic 2.8.3** (V5.3.1 was on 2.7.26).
+> version.** This is **NavaTastic V6.2**, built on **Meshtastic 2.8.4** (V5.3.1 was on 2.7.26).
 > The firmware is designed for autonomous, isolated **Meshtastic** network nodes; its
 > goal is hardware survival through critical energy drops or memory corruption, with **100%
 > remote** recovery — no physical intervention needed at the site.
@@ -492,7 +492,7 @@ OTA wireless updates), plus board-specific bootloaders with security patches to 
 Bluetooth transfers.
 
 **8 boards, 16 firmwares**: every board is built in two branches (R1IG Clients and R2IG Routers).
-All of them run **Meshtastic 2.8.3**.
+All of them run **Meshtastic 2.8.4**.
 
 | Variant | Hardware | Notes |
 | :--- | :--- | :--- |

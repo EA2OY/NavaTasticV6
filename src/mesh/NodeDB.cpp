@@ -3906,6 +3906,11 @@ NodeDB::FormatBlock NodeDB::formatBlock() const
 #endif
     if (!settingsLoaded)
         return FormatBlock::SETTINGS_LOADING;
+#ifndef PIO_UNIT_TESTING
+    // NAVARICO: el bucle repara antes del primer tick de /nava, con sus ajustes aun sin cargar: el formateo los perderia
+    if (!NavaCLIModule::settingsInRam())
+        return FormatBlock::SETTINGS_LOADING;
+#endif
     if (configDecodeFailed) // The format would delete the config file, and the node keypair in it
         return FormatBlock::CONFIG_UNDECODED;
     if (fsFormattedRecently())
@@ -3957,11 +3962,14 @@ bool NodeDB::formatAndResave()
 
     // The format took every segment, not just the ones asked for, so all of them must land again.
     bool success = false;
-    if (!formatted)
+    if (!formatted) {
         LOG_ERROR("Filesystem format failed");
-    else
+    } else {
+        const bool navaSaved = NavaCLIModule::resaveAfterFormat(); // NAVARICO: el formateo tambien borra lo nuestro
         success = saveToDiskNoRetry(SEGMENT_CONFIG | SEGMENT_MODULECONFIG | SEGMENT_DEVICESTATE | SEGMENT_CHANNELS |
                                     SEGMENT_NODEDATABASE);
+        success = success && navaSaved;
+    }
 #if USERPREFS_EVENT_MODE
     if (eventProfileStorageUnavailable)
         success = false; // The resave skipped the event config and channels
@@ -5138,7 +5146,7 @@ meshtastic_NodeInfoLite *NodeDB::getOrCreateMeshNode(NodeNum n)
 
 // NAVARICO-V6: portado de NavaTastic V5.1. El bit de "admin verificado" es LOCAL de cada nodo
 // (el mensaje User que va por radio no lleva el campo bitfield), asi que su posicion no afecta a
-// la malla. En la 2.8 ese bit es el 11 porque el 3 (que usaba el fork) ya es IS_FAVORITE.
+// la malla. Que bit ocupa y por que: ver NodeDB.h.
 bool NodeDB::isAdminNode(const meshtastic_NodeInfoLite &n)
 {
     return (n.bitfield & NODEINFO_BITFIELD_IS_CRYPTOGRAPHICALLY_VERIFIED_ADMIN_MASK) != 0;
