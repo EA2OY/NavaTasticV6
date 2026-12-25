@@ -4335,6 +4335,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         nodeDB->saveToDisk(SEGMENT_CONFIG | SEGMENT_NODEDATABASE);
         saveResiliencePrefs();
 
+#if !MESHTASTIC_EXCLUDE_GPS // sin GPS no se compila el modulo de posicion
         if (positionModule) {
             // NAVARICO-V6 (24/09/2026): mismo caso que /nava pos. Aqui el operador ACABA de fijar la
             // posicion y espera que salga; sin resolver el canal y la precision, 2.8 no emitia nada.
@@ -4348,10 +4349,14 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
             }
             positionModule->sendOurPosition(NODENUM_BROADCAST, false, posChan, posPrec);
         }
+#endif
 
         logEvent("SET_POS Lat:%.4f Lon:%.4f", lat, lon);
-        char respBuf[100];
+        char respBuf[150];
         snprintf(respBuf, sizeof(respBuf), "OK: POSICION FIJADA (Lat: %.5f, Lon: %.5f, Alt: %dm)", lat, lon, alt);
+#if MESHTASTIC_EXCLUDE_GPS
+        strlcat(respBuf, ". NO SE EMITE: PLACA SIN MODULO DE POSICION", sizeof(respBuf));
+#endif
         enqueueResponse(replyDest, replyChannel, respBuf, true, false, hops);
     }
     else if (cmd == "pos_clear") {
@@ -5227,6 +5232,7 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
         // ninguno, emitir por el canal indicado con precision 14 (~1 km, el valor que los propios
         // perfiles traen escrito y comentado). Es una ACCION PEDIDA A PROPOSITO por el operador, no
         // emision automatica: la emision periodica sigue dependiendo de la compuerta de 2.8.
+#if !MESHTASTIC_EXCLUDE_GPS
         if (positionModule) {
             uint8_t posChan = 0;
             if (!findPositionChannel(posChan)) {
@@ -5254,7 +5260,9 @@ void NavaCLIModule::executeCommand(NodeNum fromNode, std::string cmd, uint8_t re
                          (unsigned)posChan, (unsigned)posPrec);
             }
             enqueueResponse(replyDest, replyChannel, posBuf, true, false, hops);
-        } else {
+        } else
+#endif
+        {
             enqueueResponse(replyDest, replyChannel, "ERR: MODULO POSICION NO ACTIVO", true, false, hops);
         }
     }

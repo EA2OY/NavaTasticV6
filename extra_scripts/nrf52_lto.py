@@ -106,9 +106,13 @@ def _get_projenv():
         try:
             from SCons.Script.SConscript import global_exports
 
-            _projenv_cache.append(global_exports.get("projenv", env))
+            # NAVARICO: no cachear el respaldo. En nodara el framework compila variant.cpp antes de
+            # que exista projenv, y el env pelado se quedaba guardado para main-nrf52.cpp.
+            if "projenv" not in global_exports:
+                return env
+            _projenv_cache.append(global_exports["projenv"])
         except Exception:
-            _projenv_cache.append(env)
+            return env
     return _projenv_cache[0]
 
 
