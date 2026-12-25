@@ -9,10 +9,10 @@
 Se duerme antes de agotar la batería, vuelve con el sol y se maneja entero por radio.
 
 [![Simulador en vivo](https://img.shields.io/badge/Simulador%20en%20vivo-Abrir-ff7a55?style=for-the-badge&logo=googlechrome&logoColor=white)](https://ea2oy.github.io/NavaTasticV6/)
-[![Descargar la V6.1 beta](https://img.shields.io/badge/V6.1%20beta-Descargar-4a3fa8?style=for-the-badge&logo=github&logoColor=white)](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta2)
+[![Descargar la V6.2 beta](https://img.shields.io/badge/V6.2%20beta-Descargar-4a3fa8?style=for-the-badge&logo=github&logoColor=white)](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1)
 [![Flasher web](https://img.shields.io/badge/Flasher%20web-Grabar%20un%20nodo-0EA5E9?style=for-the-badge&logo=usb&logoColor=white)](https://ea2oy.github.io/NavaTastic-Flasher/)
 
-[![Base: Meshtastic 2.8.3](https://img.shields.io/badge/base-Meshtastic%202.8.3-2ea44f)](https://github.com/meshtastic/firmware)
+[![Base: Meshtastic 2.8.4](https://img.shields.io/badge/base-Meshtastic%202.8.4-2ea44f)](https://github.com/meshtastic/firmware)
 [![Licencia GPL v3](https://img.shields.io/badge/licencia-GPL%20v3-blue)](LICENSE)
 [![Estable: V5.3.1](https://img.shields.io/badge/estable-V5.3.1-2ea44f)](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-invítame%20a%20un%20café-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/ea2oy)
@@ -39,7 +39,7 @@ Se duerme antes de agotar la batería, vuelve con el sol y se maneja entero por 
 
 > [!WARNING]
 > **Para un repetidor que vaya a quedarse en una cumbre, usa la [V5.3.1](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1).** Es la que duerme y despierta bien en una placa de verdad.
-> La **V6** falla justo ahí: puede reiniciarse en bucle con la batería baja o no despertar. La **V6.1** trae el arreglo, pero **aún no está confirmado en banco**: úsala solo para pruebas.
+> La **V6** falla justo ahí: puede reiniciarse en bucle con la batería baja o no despertar. La **V6.2** (y antes la V6.1) trae el arreglo, pero **aún no está confirmado en banco**: úsala solo para pruebas.
 
 ## 🗻 Pruébalo sin tener un nodo
 
@@ -73,11 +73,17 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 | | Base | Para qué | Dónde |
 | :--- | :--- | :--- | :--- |
 | ✅ **V5.3.1** | Meshtastic 2.7.26 | **Repetidores de verdad.** Duerme y despierta bien | [Release](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (sale elegida) |
-| 🧪 **V6.1 beta** | Meshtastic 2.8.3 | Pruebas en casa y en banco. Las Heltec V3 y V4, sin despertar por batería | [Release y changelog](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta2) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
+| 🧪 **V6.2 beta** | Meshtastic 2.8.4 | Pruebas en casa y en banco. Las Heltec V3 y V4, sin despertar por batería | [Release y changelog](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
 | ⚠️ **V6.1 experimental** | Meshtastic 2.8.3 | 39 placas más, **sin probar en ninguna**. Solo para quien quiera ayudar a probarlas | [Release y lista de placas](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-experimental1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
-| ⛔ **V6** | Meshtastic 2.8.0 | Sustituida por la V6.1. Ya no está en el flasher | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6) |
+| ⛔ **V6** | Meshtastic 2.8.0 | Sustituida por la V6.2. Ya no está en el flasher | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6) |
 
-**Novedades de la V6.1**
+**Novedades de la V6.2**
+
+- **Base Meshtastic 2.8.4**, con sus arreglos de seguridad y de memoria.
+- **Los ajustes de `/nava` sobreviven a una reparación de la memoria.** La 2.8.4 formatea si la encuentra dañada; NavaTastic los vuelve a guardar después.
+- **Al actualizar, manda a cada nodo un mensaje directo** (por ejemplo `/nava ping`). Hasta entonces ignora tus comandos por canal, sin avisar.
+
+**Lo que ya traía la V6.1**
 
 - **Dormir y despertar rehechos.** Recupera la secuencia de la V5.3.1 y, si hay un mensaje saliendo, espera a que termine antes de dormirse.
 - **Menos desgaste de la flash.** Fuera la escritura que podía repetirse cada minuto y la de cada arranque.
@@ -116,7 +122,7 @@ Salen por el canal `Navadmin` o por tu canal privado:
 
 ## 🔌 Placas
 
-| Placa | V5.3.1 | V6.1 beta |
+| Placa | V5.3.1 | V6.2 beta |
 | :--- | :---: | :---: |
 | Faketec (HT-RA62) | ✅ | 🧪 |
 | Promicro nRF52840 + E22P | ✅ | 🧪 |
@@ -126,7 +132,7 @@ Salen por el canal `Navadmin` o por tu canal privado:
 | Heltec T114 | ✅ | 🧪 |
 | Heltec V3 y V4 (ESP32-S3) | ✅ | 🧪 sin despertar por batería |
 
-🧪 = se compila, pendiente de banco. Están en el [release de la V6.1](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta2).
+🧪 = se compila, pendiente de banco. Están en el [release de la V6.2](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1).
 
 > [!IMPORTANT]
 > **Las Heltec V3 y V4 no llevan la resiliencia solar.** Tienen los comandos `/nava`, pero su chip no puede vigilar la batería mientras duerme. Por debajo de unos 3,4 V se duermen y **no vuelven solas al recargarse**: hay que pulsar el botón. Tampoco tienen `storm`. Van bien en casa o con alimentación fija; para el monte, usa una placa nRF52840.
@@ -139,7 +145,7 @@ Cada placa va en dos versiones: **`R2IG`** es un repetidor fijo y **`R1IG`** un 
 ## 🚀 Instalar
 
 1. **Elige el archivo** de tu placa y rama. `.uf2` es para cable USB; `.zip`, para actualizar por Bluetooth. En Heltec V3 y V4 es `.FACTORY.bin`, desde el flasher web.
-2. **Grábalo.** Lo más fácil es el **[flasher web](https://ea2oy.github.io/NavaTastic-Flasher/)**: sale la V5.3.1, y la V6.1 beta se elige en la lista. A mano: pulsa RESET dos veces seguidas y arrastra el `.uf2` a la unidad USB que aparece.
+2. **Grábalo.** Lo más fácil es el **[flasher web](https://ea2oy.github.io/NavaTastic-Flasher/)**: sale la V5.3.1, y la V6.2 beta se elige en la lista. A mano: pulsa RESET dos veces seguidas y arrastra el `.uf2` a la unidad USB que aparece.
 3. **Espera un minuto.** Se configura solo, sin reset de fábrica. El PIN de Bluetooth es `654321`.
 4. **Añade el canal `Navadmin`** en tu móvil, con la clave `AQ==`, y manda `/nava ping`.
 5. **Pon tu clave de administración.** Mientras la tuya esté puesta, la de rescate del proyecto no manda. Compruébalo con `/nava admin_ls`.
@@ -170,7 +176,7 @@ Mándalos como un mensaje normal, por privado o en el canal de tu flota. Puedes 
 /nava status            salud del nodo y versión
 /nava bat               batería
 /nava peers             vecinos que oye en directo
-/nava repeaters         quién te repite, y con qué señal   (V6.1)
+/nava repeaters         quién te repite, y con qué señal   (V6.1+)
 /nava fav add !a1b2c3d4 añade un favorito por su ID
 /nava reboot            reinicia, con 6 s de margen
 ```
@@ -218,7 +224,7 @@ Mándalos como un mensaje normal, por privado o en el canal de tu flota. Puedes 
 
 <br>
 
-- **Base:** [meshtastic/firmware](https://github.com/meshtastic/firmware) **2.8.3** (commit `65961e2`), con los cambios de NavaTastic encima.
+- **Base:** [meshtastic/firmware](https://github.com/meshtastic/firmware) **2.8.4** (commit `24904d0`), con los cambios de NavaTastic encima.
 - **Qué es nuestro:** el motor `src/modules/NavaCLI*`, `src/mesh/NavaRelay.*`, las variantes `variants/nrf52840/navarrico.ini` y `variants/esp32s3/navarrico_esp32.ini`, los perfiles de `profiles/` y cambios en NodeDB, Router, radio, energía, posición y telemetría.
 - **Compilar una placa:** `pio run -e navarrico_faketec_sx1262_r2ig`
 - **Compilar las 16 variantes:** `pio run` (12 nRF52840 y 4 ESP32).
@@ -260,7 +266,7 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 **[Open the live mesh simulator](https://ea2oy.github.io/NavaTasticV6/)** (in Spanish, no install needed).
 
 > [!WARNING]
-> **On a deployed repeater, use [V5.3.1](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1).** V6 can reboot in a loop on low battery or fail to wake up. **V6.1 beta** carries the fix, but it is **not yet confirmed on the bench**: use it for testing only.
+> **On a deployed repeater, use [V5.3.1](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1).** V6 can reboot in a loop on low battery or fail to wake up. **V6.2 beta** carries the fix, but it is **not yet confirmed on the bench**: use it for testing only.
 
 <details>
 <summary><b>Features, install and downloads</b></summary>
@@ -277,12 +283,14 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 - **Quiet by default.** NodeInfo and position every 72 h, telemetry every 12 h.
 - **Panic button.** One command moves the whole mesh to another LoRa preset.
 
-**New in V6.1:** Meshtastic 2.8.3 base, reworked sleep and wake sequence, fewer flash writes, favourites by ID, and new relay commands (`set_relay`, `set_base`, `nireq`, `idr`, `repeaters`, `good_practices`).
+**New in V6.2:** Meshtastic 2.8.4 base, and `/nava` settings now survive a flash repair. After updating, send each node a direct message (such as `/nava ping`); until then it silently ignores your channel commands.
+
+**Since V6.1:** reworked sleep and wake sequence, fewer flash writes, favourites by ID, and new relay commands (`set_relay`, `set_base`, `nireq`, `idr`, `repeaters`, `good_practices`).
 
 **Install**
 
 1. Pick the file for your board. `R2IG` is a fixed repeater; `R1IG` is a client you can turn into one.
-2. Flash it with the **[web flasher](https://ea2oy.github.io/NavaTastic-Flasher/)** (V5.3.1 is preselected; pick V6.1 beta from the list to test it), or double-tap RESET and drag the `.uf2` onto the USB drive. V6.1 beta files are in [its release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.1-beta2). The `.zip` is for Bluetooth OTA.
+2. Flash it with the **[web flasher](https://ea2oy.github.io/NavaTastic-Flasher/)** (V5.3.1 is preselected; pick V6.2 beta from the list to test it), or double-tap RESET and drag the `.uf2` onto the USB drive. V6.2 beta files are in [its release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1). The `.zip` is for Bluetooth OTA.
 3. Wait a minute. It sets itself up, no factory reset needed. The Bluetooth PIN is `654321`.
 4. Add a channel called `Navadmin` with key `AQ==` and send `/nava ping`.
 5. Set your own admin key. While yours is in place, the project's rescue key has no power. Check with `/nava admin_ls`.
