@@ -5,8 +5,8 @@
   const vf = v => (v / 1000).toFixed(2).replace('.', ',') + ' V', lista = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' y ' + a.at(-1), pinta = h => { hud.hidden = false; hud.innerHTML = h; };
   const bot = () => { $('temB').setAttribute('aria-pressed', modo === 'temporal'); $('ponB').setAttribute('aria-pressed', modo === 'poner'); };
 
-  // --- Temporal. Misma bateria, corte y despertar que la pagina del invierno (Faketec, V6.1). Panel y bateria de cada sitio, inventados.
-  const OCV = [3100, 3300, 3420, 3530, 3630, 3720, 3800, 3890, 3990, 4050, 4190], CUT = 3500, WAKE = 3710, DIA = 7000, SOL = [1, .02, .02, .02, .02, .02, 1, 1], ND = SOL.length;
+  // --- Temporal. Misma bateria, corte y despertar que la pagina del invierno (Faketec, V6.2). Panel y bateria de cada sitio, inventados.
+  const OCV = [3100, 3300, 3420, 3530, 3630, 3720, 3800, 3890, 3990, 4050, 4190], CUT = 3400, WAKE = 3710, DIA = 7000, SOL = [1, .02, .02, .02, .02, .02, 1, 1], ND = SOL.length;
   const ocv = q => { const x = Math.min(9.999, Math.max(0, q * 10)), k = x | 0; return OCV[k] + (OCV[k + 1] - OCV[k]) * (x - k); }, luz = h => h > 8.6 && h < 17.6 ? Math.sin(Math.PI * (h - 8.6) / 9) : 0;
   const EQ = { 'Mesa Grande': [1500, 1, .8], 'Collado': [2000, 1, .8], 'Peña Alta': [2500, 1, .85], 'Tres Mojones': [3000, 2, .85] };
   let T, corre, paso, msgs, frase, prox, voz, vivo, antes = 1;
@@ -14,7 +14,7 @@
   function carga(n) { const [cap, pan, q0] = EQ[n.name] || [8000, 3, .9]; n.bat ??= { q: q0, v: ocv(q0), cap, pan }; return n.bat; }
   function temporal() {
     cierra(); modo = 'temporal'; T = 0; paso = 0; corre = true; msgs = []; prox = 900; voz = 0; vivo = null; frase = 'Hace sol y las baterías están casi llenas.'; Malla.cambia(N()); reps().forEach(n => { delete n.bat; carga(n); }); Malla.S().noche = false; Malla.S().key = ''; antes = Malla.vel(3); Malla.ver(null);
-    pinta(`<div class="hf"><div><h2 id="tdia"></h2><p id="tfr" aria-live="polite"></p></div><div class="row"><button id="tpa">Pausa</button><button id="tfi">Terminar</button></div></div><canvas id="tira" aria-label="Alcance de cada mensaje durante el temporal"></canvas><p class="hint">Cada barra es un mensaje: cuanto más alta, a más gente llega. Un segundo equivale a unas tres horas y media. El corte (3,50 V) y el despertar (3,71 V) son los de una Faketec con la V6.1; el panel y la batería de cada sitio, inventados. El despertar está pendiente de confirmar en banco.</p>`);
+    pinta(`<div class="hf"><div><h2 id="tdia"></h2><p id="tfr" aria-live="polite"></p></div><div class="row"><button id="tpa">Pausa</button><button id="tfi">Terminar</button></div></div><canvas id="tira" aria-label="Alcance de cada mensaje durante el temporal"></canvas><p class="hint">Cada barra es un mensaje: cuanto más alta, a más gente llega. Un segundo equivale a unas tres horas y media. El corte (3,40 V) y el despertar (3,71 V) son los de una Faketec con la V6.2; el panel y la batería de cada sitio, inventados.</p>`);
     $('tpa').onclick = () => { corre = !corre; $('tpa').textContent = corre ? 'Pausa' : 'Seguir'; }; $('tfi').onclick = cierra; bot(); hud.scrollIntoView({ block: 'nearest' });
   }
   const gente = p => [...p.got.keys()].filter(n => n.kind === 'mano').length, total = p => N().filter(n => n.kind === 'mano' && !n.off && n !== p.from).length;

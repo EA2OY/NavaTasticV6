@@ -41,7 +41,7 @@ h2{font-size:24px;line-height:1.15;margin:0 0 12px}
 .two p{max-width:68ch;margin:0 0 12px}
 @media(max-width:520px){#hud{max-width:74%}#log li{grid-template-columns:1fr;gap:0}}
 </style></head><body>
-<nav aria-label="Simuladores"><a href="index.html">Malla viva</a><a href="invierno.html" aria-current="page">Invierno en el monte</a><a href="emulador.html">V5.3.1 frente a V6.1</a></nav>
+<nav aria-label="Simuladores"><a href="index.html">Malla viva</a><a href="invierno.html" aria-current="page">Invierno en el monte</a><a href="emulador.html">V5.3.1 frente a V6.2</a></nav>
 <section id="scene" aria-label="Repetidor solar en una cumbre">
 <svg viewBox="0 0 1200 520" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
 <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop id="s1"/><stop id="s2" offset="1"/></linearGradient>
@@ -86,7 +86,7 @@ h2{font-size:24px;line-height:1.15;margin:0 0 12px}
 </section></div>
 <section class="band two"><div><h2>Lo que va contando el nodo</h2><ul id="log"></ul></div>
 <div><h2>Qué es real y qué es estimado</h2>
-<p>De NavaTastic V6.1: se duerme en el corte de batería y solo despierta cuando la tensión sube hasta el umbral de su placa. Los dos valores y la curva de la LiPo salen del código.</p>
+<p>De NavaTastic V6.2: se duerme en el corte de batería y solo despierta cuando la tensión sube hasta el umbral de su placa. Los dos valores y la curva de la LiPo salen del código. Las placas con E22P se duermen 0,1 V antes que las demás.</p>
 <p>Estimado: la luz de cada cielo, un rendimiento de carga del 65 %, 1 mA dormido y el consumo despierto que elijas. No cuenta el frío, que quita capacidad. Mide tu nodo antes de fiarte de las cifras.</p>
 <p>Con la V6.2, el despertar está probado en placa real en Faketec, Promicro + E22P y Xiao Kit.</p></div></section>
 </main>
@@ -94,7 +94,7 @@ h2{font-size:24px;line-height:1.15;margin:0 0 12px}
 {
 const $=i=>document.getElementById(i),N=45,SD=144,T=N*SD;
 const SKY=[['Sol',1,'#ffd65c'],['Nubes',.4,'#b9b2d6'],['Niebla',.12,'#8f86bd'],['Nieve en el panel',.02,'#ffffff']];
-const B=[['Faketec / Promicro',3500,3710],['Seeed Solar / Xiao',3500,3670],['Heltec T114',3500,4040]];
+const B=[['Faketec',3400,3710],['Seed Solar / Xiao',3400,3670],['Heltec T114',3400,4040],['Promicro + E22P',3500,3710],['Xiao + E22P',3500,3670]];
 const OCV=[3100,3300,3420,3530,3630,3720,3800,3890,3990,4050,4190];
 const rep=(s)=>s.split('').map(Number);
 const PRE={'Temporal largo':'001100120123333333333222110010001100100010010','Anticiclón con niebla':'000001222222222222222221000000012222222210000','Invierno suave':'001000110020010001100300110001000120010011000'};
