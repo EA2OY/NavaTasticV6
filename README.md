@@ -38,8 +38,8 @@ Se duerme antes de agotar la batería, vuelve con el sol y se maneja entero por 
 <sub>Una malla la montan voluntarios y puede fallar. En el monte no sustituye al 112 ni a un equipo de emergencia.</sub>
 
 > [!WARNING]
-> **Para un repetidor que vaya a quedarse en una cumbre, usa la [V5.3.1](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1).** Es la que duerme y despierta bien en una placa de verdad.
-> La **V6** falla justo ahí: puede reiniciarse en bucle con la batería baja o no despertar. La **V6.2** (y antes la V6.1) trae el arreglo, pero **aún no está confirmado en banco**: úsala solo para pruebas.
+> **Para un repetidor que vaya a quedarse en una cumbre, usa la [V5.3.1](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1).** Es la que más tiempo lleva funcionando ahí arriba.
+> La **V6.2 beta** ya **duerme y despierta bien en placa real** en Faketec, Promicro + E22P y Xiao Kit (i2c y E22P). Le faltan semanas al sol. La **V6** a secas no la uses: puede reiniciarse en bucle con la batería baja o no despertar.
 
 ## 🧠 ¿Qué le añade al firmware normal?
 
@@ -55,7 +55,7 @@ Meshtastic está pensado para que cualquiera lleve una radio encima, y para eso 
 | **el canal está lleno** | Se presenta cada 3 horas | Se presenta cada **72 horas** y deja sitio a los mensajes |
 | **hay que mover toda la red de canal de radio** | Nodo por nodo | **Una sola orden**, que pasa de repetidor en repetidor |
 
-<sub>¹ El despertar de la V6.2 está pendiente de confirmar en banco; el de la V5.3.1 funciona en placas de verdad. Las Heltec V3 y V4 (ESP32-S3) no despiertan solas con ningún firmware NavaTastic V6.</sub>
+<sub>¹ Con la V6.2, probado en placa real en Faketec, Promicro + E22P y Xiao Kit (i2c y E22P). Falta probarlo en la Seed Solar y la T114. Las Heltec V3 y V4 (ESP32-S3) no despiertan solas con ningún firmware NavaTastic V6.</sub>
 
 ### ☀️ Aguanta sin sol
 
@@ -170,7 +170,7 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 | | Base | Para qué | Dónde |
 | :--- | :--- | :--- | :--- |
 | ✅ **V5.3.1** | Meshtastic 2.7.26 | **Repetidores de verdad.** Duerme y despierta bien | [Release](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (sale elegida) |
-| 🧪 **V6.2 beta** | Meshtastic 2.8.4 | Pruebas en casa y en banco. Las Heltec V3 y V4, sin despertar por batería | [Release y changelog](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
+| 🧪 **V6.2 beta** | Meshtastic 2.8.4 | Lo último, para quien quiera ir probándolo. Duerme y despierta bien en [cuatro placas](#-placas). Las Heltec V3 y V4, sin despertar por batería | [Release y changelog](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
 | ⚠️ **V6.2 experimental** | Meshtastic 2.8.4 | 38 placas más, **sin probar en ninguna**. Solo para quien quiera ayudar a probarlas | [Release y lista de placas](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-experimental1) · [flasher web](https://ea2oy.github.io/NavaTastic-Flasher/) (elígela en la lista) |
 | ⛔ **V6** | Meshtastic 2.8.0 | Sustituida por la V6.2. Ya no está en el flasher | [Release](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6) |
 
@@ -192,15 +192,17 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 
 | Placa | V5.3.1 | V6.2 beta |
 | :--- | :---: | :---: |
-| Faketec (HT-RA62) | ✅ | 🧪 |
-| Promicro nRF52840 + E22P | ✅ | 🧪 |
-| Seeed Xiao nRF52840 Kit i2c | ✅ | 🧪 |
-| Seeed Xiao nRF52840 + E22P | ✅ | 🧪 |
+| Faketec (HT-RA62) | ✅ | ✅ |
+| Promicro nRF52840 + E22P (Albatastic) | ✅ | ✅ |
+| Seeed Xiao nRF52840 Kit i2c | ✅ | ✅ |
+| Seeed Xiao nRF52840 + E22P | ✅ | ✅ |
 | Seed Solar Node P1 | ✅ | 🧪 |
 | Heltec T114 | ✅ | 🧪 |
 | Heltec V3 y V4 (ESP32-S3) | ✅ | 🧪 sin despertar por batería |
 
-🧪 = se compila, pendiente de banco. Están en el [release de la V6.2](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1).
+En la columna de la V6.2: ✅ = duerme y despierta bien en placa real · 🧪 = sin probar todavía en placa.
+
+<sub>En la V6.2, la prueba de la Xiao se hizo con la E22P; la Kit i2c lleva la misma placa y el mismo despertar. Los archivos están en el [release de la V6.2](https://github.com/EA2OY/NavaTasticV6/releases/tag/v6.2-beta1).</sub>
 
 > [!IMPORTANT]
 > **Las Heltec V3 y V4 no llevan la resiliencia solar.** Tienen los comandos `/nava`, pero su chip no puede vigilar la batería mientras duerme. Por debajo de unos 3,4 V se duermen y **no vuelven solas al recargarse**: hay que pulsar el botón. Tampoco tienen `storm`. Van bien en casa o con alimentación fija; para el monte, usa una placa nRF52840.
@@ -344,7 +346,7 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 **[Open the live mesh simulator](https://ea2oy.github.io/NavaTasticV6/)** (in Spanish, no install needed).
 
 > [!WARNING]
-> **On a deployed repeater, use [V5.3.1](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1).** V6 can reboot in a loop on low battery or fail to wake up. **V6.2 beta** carries the fix, but it is **not yet confirmed on the bench**: use it for testing only.
+> **On a deployed repeater, use [V5.3.1](https://github.com/EA2OY/NavaTastic/releases/tag/v5.3.1).** It has the longest track record. **V6.2 beta** now **sleeps and wakes correctly on real hardware** (Faketec, Promicro + E22P, Xiao Kit i2c and E22P), but it still needs weeks out in the sun. Avoid plain V6: it can reboot in a loop on low battery or fail to wake up.
 
 <details>
 <summary><b>Features, install and downloads</b></summary>
@@ -355,7 +357,7 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 
 | When… | Official Meshtastic 2.8.4 | NavaTastic V6.2 |
 | :--- | :--- | :--- |
-| **the battery runs out** | Sleeps at about 3.1 V with no warning. A Promicro, Faketec or Xiao **does not come back** by itself | Warns over the air, sleeps earlier (3.4-3.5 V on LiPo) at about 0.4 mA, and is built to **wake by itself** at about 3.7 V on the six nRF52840 boards (V6.2 wake-up not yet bench-confirmed) |
+| **the battery runs out** | Sleeps at about 3.1 V with no warning. A Promicro, Faketec or Xiao **does not come back** by itself | Warns over the air, sleeps earlier (3.4-3.5 V on LiPo) at about 0.4 mA, and is built to **wake by itself** at about 3.7 V on the six nRF52840 boards (confirmed on hardware for Faketec, Promicro + E22P and Xiao Kit; Seed Solar and T114 not tested yet) |
 | **the mesh is large** | Writes the node list to flash up to **once a minute** while there are changes | Saves only the nodes that matter, at most **every 6 hours** |
 | **a fault wipes the settings** | Loses channels, radio settings and admin keys. With no region set, it does not transmit | Restores them from an internal backup and **stays on the mesh** |
 | **you need to change something** | App or admin tool | The same, plus **a plain text message**: 50+ `/nava` commands |
