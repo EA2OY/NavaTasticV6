@@ -263,7 +263,7 @@ Permite cambiar de canal, preset o velocidad a todos los repetidores de la monta
 
 ## 🔋 8. Energía y Resiliencia (SOLO DM PRIVADO CIFRADO)
 
-- **`/nava set_chem [lipo/nimh/sodium/lifepo4]`** — Cambia la química de la batería y ajusta **a la vez** el corte de apagado y el nivel de reencendido solar. Persiste en el respaldo interno. Valores: **lipo 3500** (nivel 3), **nimh 3400** (nivel 3), **sodium 3000** (nivel 5), **lifepo4 2800** (nivel 5). Volver a `lipo` recupera el corte de fábrica. En la **Heltec T114** se rechazan `sodium` y `lifepo4`: su despertar fijo (4,04 V) queda por encima de esas baterías llenas.
+- **`/nava set_chem [lipo/nimh/sodium/lifepo4]`** — Cambia la química de la batería y ajusta **a la vez** el corte de apagado y el nivel de reencendido solar. Persiste en el respaldo interno. Valores: **lipo 3400, o 3500 en las placas con E22P** (nivel 3), **nimh 3400** (nivel 3), **sodium 3000** (nivel 5), **lifepo4 2800** (nivel 5). Volver a `lipo` recupera el corte de fábrica. En la **Heltec T114** se rechazan `sodium` y `lifepo4`: su despertar fijo (4,04 V) queda por encima de esas baterías llenas.
 - **`/nava set_vbat [2400-3600]`** — Corte de apagado por batería en mV.
 - **`/nava set_vwake [1-5]`** — Nivel de tensión de reencendido solar (debe superar al corte en al menos 100 mV; si no, se rechaza).
 - **`/nava panic <preset|sfnarrow> [minutos=10] [rollback=0]`** — Salto coordinado de evacuación por pánico de toda la red. **Solo DM cifrado o canal privado de flota** (bloqueado en Navadmin).
@@ -309,11 +309,9 @@ El nodo anuncia por su canal CLI asignado (por defecto, Canal 1 Navadmin) su est
 > **deja de detectarla** (el corte menos 500 mV), también se dormía. En la V6 eso se retiró porque
 > dormía nodos con la batería llena. Al bajar poco a poco el nodo se duerme antes, en el corte.
 >
-> **Nota sobre los avisos de arranque**: `[Vivo]` y `[Critico]` usan el umbral **del perfil de fábrica**
-> (3.400 o 3.500 mV), mientras que el sueño **en marcha** usa **el corte que tengas configurado**
-> (`set_vbat` o `set_chem`). Si bajas mucho el corte (por ejemplo a 2.500 mV), el nodo **funcionará**
-> como le pidas —dormirá a 2.500 y despertará en el nivel elegido—, pero puede avisarte de «capacidad
-> crítica» al arrancar y luego **no** dormirse. Es solo el aviso: el comportamiento obedece a tu ajuste.
+> **Qué corte se aplica**: el más bajo entre el de fábrica de tu placa (3.400 mV, o 3.500 con E22P) y el que
+> elijas con `set_vbat` o `set_chem`. Vale igual al arrancar (avisos `[Vivo]` y `[Critico]`) y en marcha. Por eso
+> `set_vbat` puede **bajar** el corte de fábrica, pero no subirlo.
 
 ---
 

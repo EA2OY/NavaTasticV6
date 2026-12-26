@@ -47,7 +47,7 @@ Meshtastic está pensado para que cualquiera lleve una radio encima, y para eso 
 
 | Cuando… | Meshtastic oficial 2.8.4 | NavaTastic V6.2 |
 | :--- | :--- | :--- |
-| **se acaba la batería** | Se duerme a unos 3,1 V, sin avisar. En una Promicro, Faketec o Xiao **no vuelve solo** al recargarse | Avisa por radio, se duerme antes (3,4-3,5 V en LiPo) y está hecho para **volver solo** en las seis placas nRF52840 ¹ |
+| **se acaba la batería** | Se duerme a unos 3,1 V, sin avisar. En una Promicro, Faketec o Xiao **no vuelve solo** al recargarse | Avisa por radio, se duerme antes (3,4 V en LiPo; 3,5 V con E22P) y está hecho para **volver solo** en las seis placas nRF52840 ¹ |
 | **la malla es grande** | Guarda la lista de nodos en la flash hasta **una vez por minuto** mientras haya cambios | Guarda solo los nodos importantes, como mucho **cada 6 horas** |
 | **un fallo lo deja de fábrica** | Pierde canales, radio y claves de administración. Sin región puesta, no transmite | Recupera del respaldo interno lo que tenías y **sigue en la malla** |
 | **hay que cambiarle algo** | App o programa de administración | Lo mismo, y además **un mensaje de texto**: `/nava …` |
@@ -103,7 +103,7 @@ Para quien quiera afinar: que un nodo repita siempre los textos (`set_relay`), e
 
 <br>
 
-Salen por el canal `Navadmin` o por tu canal privado. El **corte** es la tensión a la que se duerme (3,4-3,5 V en LiPo).
+Salen por el canal `Navadmin` o por tu canal privado. El **corte** es la tensión a la que se duerme (en LiPo, 3,4 V; 3,5 V en las placas con E22P).
 
 | Aviso | Cuándo | Qué hace |
 | :--- | :--- | :--- |
@@ -129,7 +129,7 @@ Con `[Vivo]` y `[Critico]` puedes seguir desde casa cómo se recupera la baterí
 
 | Química | Se duerme a | Despierta a | Placas |
 | :--- | :--- | :--- | :--- |
-| LiPo / Li-Ion | 3,4-3,5 V | ~3,7 V | Todas |
+| LiPo / Li-Ion | 3,4 V (3,5 V con E22P) | ~3,7 V | Todas |
 | NiMH (3 celdas) | 3,4 V | ~3,7 V | Faketec o Xiao Kit i2c |
 | Sodio | 3,0 V | ~3,3 V en Promicro y Faketec, ~3,7 V en Seed y Xiao | Todas menos la T114 |
 | LiFePO4 | 2,8 V | ~3,3 V | Solo Promicro y Faketec |
@@ -161,7 +161,7 @@ Quince nodos en una sierra inventada. Manda un mensaje, síguelo de cumbre en cu
 </tr>
 <tr>
 <td valign="top"><a href="https://ea2oy.github.io/NavaTasticV6/invierno.html"><img src="branding/simulador/invierno.jpg" alt="Un repetidor solar de noche"></a><br><b><a href="https://ea2oy.github.io/NavaTasticV6/invierno.html">Invierno en el monte</a></b><br>Un repetidor solar, su batería y las horas de sol de diciembre.</td>
-<td valign="top"><a href="https://ea2oy.github.io/NavaTasticV6/emulador.html"><img src="branding/simulador/banco.jpg" alt="Banco de pruebas de V5.3.1 y V6.1"></a><br><b><a href="https://ea2oy.github.io/NavaTasticV6/emulador.html">V5.3.1 frente a V6.1</a></b><br>El código real de los dos firmwares, ejecutado en un chip emulado. No sustituye al banco.</td>
+<td valign="top"><a href="https://ea2oy.github.io/NavaTasticV6/emulador.html"><img src="branding/simulador/banco.jpg" alt="Banco de pruebas de V5.3.1 y V6.2"></a><br><b><a href="https://ea2oy.github.io/NavaTasticV6/emulador.html">V5.3.1 frente a V6.2</a></b><br>El código real de los dos firmwares, ejecutado en un chip emulado. No sustituye al banco.</td>
 </tr>
 </table>
 
@@ -357,7 +357,7 @@ El proyecto es libre, gratuito y sin ánimo de lucro. Si te apetece ayudar con l
 
 | When… | Official Meshtastic 2.8.4 | NavaTastic V6.2 |
 | :--- | :--- | :--- |
-| **the battery runs out** | Sleeps at about 3.1 V with no warning. A Promicro, Faketec or Xiao **does not come back** by itself | Warns over the air, sleeps earlier (3.4-3.5 V on LiPo) at about 0.4 mA, and is built to **wake by itself** at about 3.7 V on the six nRF52840 boards (confirmed on hardware for Faketec, Promicro + E22P and Xiao Kit; Seed Solar and T114 not tested yet) |
+| **the battery runs out** | Sleeps at about 3.1 V with no warning. A Promicro, Faketec or Xiao **does not come back** by itself | Warns over the air, sleeps earlier (3.4 V on LiPo, 3.5 V on E22P boards) at about 0.4 mA, and is built to **wake by itself** at about 3.7 V on the six nRF52840 boards (confirmed on hardware for Faketec, Promicro + E22P and Xiao Kit; Seed Solar and T114 not tested yet) |
 | **the mesh is large** | Writes the node list to flash up to **once a minute** while there are changes | Saves only the nodes that matter, at most **every 6 hours** |
 | **a fault wipes the settings** | Loses channels, radio settings and admin keys. With no region set, it does not transmit | Restores them from an internal backup and **stays on the mesh** |
 | **you need to change something** | App or admin tool | The same, plus **a plain text message**: 50+ `/nava` commands |
