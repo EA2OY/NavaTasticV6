@@ -130,7 +130,7 @@ El firmware soporta **4 químicas** configurables con `/nava set_chem` (solo DM)
 
 | Química | Corte | Despertar | Notas |
 | :--- | :--- | :--- | :--- |
-| **LiPo / Li-Ion** | 3500 mV | ~3.7V | Estándar |
+| **LiPo / Li-Ion** | 3400 mV (3500 en placas con E22P) | ~3.7V | Estándar |
 | **NiMH (3 celdas)** | 3400 mV | ~3.7V | |
 | **Sodio (Na-Ion)** | 3000 mV | ~3.3V en Promicro y Faketec, ~3.7V en Seed y Xiao | Carga máx ~4.0V |
 | **LiFePO4** | 2800 mV | **~3.3V** | Fosfato de hierro-litio — **solo Promicro fix y Faketec** |
@@ -575,7 +575,7 @@ else (channels, region, remote administration, battery protection) is preconfigu
 
 | Chemistry | Cutoff | Wake | Notes |
 | :--- | :--- | :--- | :--- |
-| **LiPo / Li-Ion** | 3500 mV | ~3.7 V | Standard |
+| **LiPo / Li-Ion** | 3400 mV (3500 on E22P boards) | ~3.7 V | Standard |
 | **NiMH (3 cells)** | 3400 mV | ~3.7 V | |
 | **Sodium (Na-Ion)** | 3000 mV | ~3.3 V on Promicro and Faketec, ~3.7 V on Seed and Xiao | Max charge ~4.0 V |
 | **LiFePO4** | 2800 mV | **~3.3 V** | **Promicro fix and Faketec only** |

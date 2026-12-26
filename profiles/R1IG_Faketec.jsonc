@@ -80,34 +80,10 @@
   "USERPREFS_NODEDB_RAM_ONLY": "true",
   "USERPREFS_AUTO_FAVORITE_DIRECT_ROUTERS": "true",
   "USERPREFS_LOW_BATTERY_LOWPOWER_ENABLED": "true",
-  // 3800 y NO 3400. El nodo tiene que acostarse POR ENCIMA de su umbral de despertar (9/16 de VDD =
-  // 3713 mV con VDD 3,3), no por debajo. La version que funcionaba (ALBAPROMICRO 2.7.22 V4) dormia
-  // con el corte en 3300 pero con una lectura de bateria un 13,5% BAJA (multiplicador 1,73 en vez de
-  // 2,0), o sea que en realidad se acostaba a ~3815 mV: por encima de 3713. Al corregir el ADC a 2,0
-  // el mismo 3300 pasó a ser un 3300 real, el nodo se acuesta 313 mV POR DEBAJO de su umbral y el
-  // comparador ya esta del lado malo al armarse: no queda flanco de subida y no despierta al subir.
-  // 3800 devuelve el margen de ~90 mV que tenia el diseño original (y que es justo el orden de los
-  // 3400: valor de siempre, y NO se toca. El diseño documentado (docs/cerebro/04_energia_bateria.md)
-  // es dormir al bajar del corte y despertar al SUBIR por encima del umbral del LPCOMP (~3,71 V
-  // teorico, ~3,75-3,80 V real): dormir por debajo del umbral de despertar ES el diseño, no un fallo.
-  // El intento de subirlo a 3800 para "dormir por encima" era una hipotesis mia sin respaldo, y se
-  // revierte. Ojo ademas: el umbral del monitor de runtime NO es esta constante, sino la cola de la
-  // curva OCV (3500 por defecto).
-  // ^^ OBSOLETO (30/09/2026): esta nota y las siete lineas siguientes asumian VDD = 3,0 V y han
-  // quedado REFUTADAS. Se conservan solo como historial. Lo que decian era esto: Con VDD ~3,0 V el umbral REAL del nivel 3
-  // (9/16) es 9/16 x 3,0 / 0,5 = 3375 mV, NO los 3713 nominales que supone navaGetLpcompWakeMv()
-  // (que asume VDD = 3,3 V). Con el corte en 3400 el nodo se acuesta POR ENCIMA de su umbral real:
-  // la entrada ya esta por encima de la referencia al armarse, no queda flanco de subida y no
-  // despierta hasta que se baja la tension. Es exactamente el fallo que avisa la invariante de la
-  // V5.3.1 (set_vbat, NavaCLIModule.cpp:4734): "el despertar SIEMPRE por encima del corte... sin esto
-  // se puede dejar el nodo sin poder despertar nunca (LPCOMP = flanco de SUBIDA)".
-  // CORREGIDO 30/09/2026 (dato del operador): el despertar real de esta placa esta POR ENCIMA DE
-  // 3700 mV, y eso implica VDD = 3,3 V (9/16 / 0,5 = 1,125 x 3,3 = 3712 mV), NO 3,0 V. Con VDD = 3,3 V
-  // el umbral real del nivel 3 es 3712 mV. HISTORIA DEL VALOR: 3400 de diseno -> 3200 (por la premisa
-  // falsa de VDD = 3,0 V) -> 3400 otra vez (30/09) -> **3500 (06/10/2026)**, para alinearse con las DOS
-  // referencias que SI duermen y despiertan en esta placa: NavaTastic V5.3.1 (su valor por defecto) y
-  // el manifiesto de un colaborador (4.6). Margen con el despertar: 212 mV, por encima de los 200 que el pide.
-  "USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV": "3500",
+  // 3400, como el perfil de la V5.3.1 y el del repetidor (decision del operador, 26/12/2026). Estuvo en 3500
+  // desde 19cccc8 por tomar el valor generico de la V5.3.1 en vez del de este perfil. Las placas E22P llevan
+  // 3500 a proposito: 0,1 V de margen por su mayor consumo al transmitir.
+  "USERPREFS_LOW_BATTERY_SLEEP_THRESHOLD_MV": "3400",
   "USERPREFS_LOW_BATTERY_READINGS_COUNT": "8",
   "USERPREFS_FIXED_BLUETOOTH": "654321",
   "USERPREFS_CONFIG_DEVICE_REBROADCAST_MODE": "meshtastic_Config_DeviceConfig_RebroadcastMode_LOCAL_ONLY",
