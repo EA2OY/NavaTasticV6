@@ -64,7 +64,7 @@ a{color:var(--v)}#nuevo{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))
 <main>
 <section id="app">
 <canvas id="map" aria-label="Sierra en relieve con repetidores, azoteas y personas con su nodo"></canvas>
-<header id="top"><nav aria-label="Simuladores"><b>NavaTastic V6.1</b><a href="invierno.html">Invierno en el monte</a><a href="emulador.html">V5.3.1 frente a V6.2</a><a href="https://ea2oy.github.io/NavaTastic-Flasher/">Grabar un nodo</a><a href="https://github.com/EA2OY/NavaTasticV6">GitHub</a></nav>
+<header id="top"><nav aria-label="Simuladores"><b>NavaTastic V6.2</b><a href="invierno.html">Invierno en el monte</a><a href="emulador.html">V5.3.1 frente a V6.2</a><a href="https://ea2oy.github.io/NavaTastic-Flasher/">Grabar un nodo</a><a href="https://github.com/EA2OY/NavaTasticV6">GitHub</a></nav>
 <h1>Una malla que aguanta en el monte</h1><p>Esta sierra es una malla LoRa en marcha. Manda un mensaje y síguelo de cumbre en cumbre.</p>
 <div class="row" id="tour"></div></header>
 <section id="hud" aria-label="Aventura en curso" hidden></section>
@@ -73,7 +73,7 @@ a{color:var(--v)}#nuevo{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))
 <div class="row"><button class="main" id="send">Enviar mensaje</button><button id="near">Acercarse</button></div>
 <label id="msgl">Mensaje<input type="text" id="txt" maxlength="200" autocomplete="off" value="¿Hay alguien en la cumbre?"></label>
 <label>Rol<select id="role"></select></label>
-<label id="rl">set_relay (V6.1)<select id="relay"><option value="normal">normal</option><option value="text">text: repite siempre los textos</option><option value="always">always: lo repite todo</option></select></label>
+<label id="rl">set_relay (V6.1 o posterior)<select id="relay"><option value="normal">normal</option><option value="text">text: repite siempre los textos</option><option value="always">always: lo repite todo</option></select></label>
 <label>Ver en el mapa<select id="vista"><option value="msg">los mensajes</option><option value="cob">dónde se oye este nodo</option><option value="traf">quién ocupa el aire</option></select></label>
 <label>Cielo<select id="cielo"><option value="">como tu pantalla</option><option value="dia">de día</option><option value="noche">de noche</option><option value="nieve">nevando</option></select></label>
 <div class="row" id="av"><button id="temB">Cinco días sin sol</button><button id="ponB">Pon tu repetidor</button></div>
@@ -107,15 +107,15 @@ a{color:var(--v)}#nuevo{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))
 <p class="hint">Cálculo para SFNarrow, suponiendo que en cada punto se oyen cinco copias de cada aviso. En mallas grandes el firmware ya alarga algunos intervalos por su cuenta, así que «de fábrica» es el peor caso. Un nodo que se mueve puede enviar su posición cada hora; menos, no. Las marcas de posición, mejor todas apagadas. Los consejos completos están en <a href="https://meshtastic.es/docs/buenas-practicas/">meshtastic.es</a>.</p></div></section>
 <div class="tint"><section class="band"><h2>Consola de flota /nava</h2>
 <p>La orden sale del nodo seleccionado por el canal privado de flota y la obedece quien la recibe. Prueba <code>wipe CONFIRM</code> en las dos versiones.</p>
-<form class="row" id="f"><input type="text" id="cmd" aria-label="Orden /nava" autocomplete="off"><select id="ver" aria-label="Versión"><option value="6">V6.1</option><option value="5">V5.3.1</option></select><button class="main">Enviar</button></form>
+<form class="row" id="f"><input type="text" id="cmd" aria-label="Orden /nava" autocomplete="off"><select id="ver" aria-label="Versión"><option value="6">V6.2</option><option value="5">V5.3.1</option></select><button class="main">Enviar</button></form>
 <div class="row" id="ej" style="margin-top:10px"></div><div id="con" role="log" aria-label="Respuestas"></div><div class="row" style="margin-top:12px"><button id="reset">Restaurar la malla</button></div></section></div>
-<section class="band"><h2>Qué trae la V6.1 para un nodo que vive solo</h2><div id="nuevo">
+<section class="band"><h2>Qué trae la V6.2 para un nodo que vive solo</h2><div id="nuevo">
 <div><h3>Duerme antes de agotarse</h3><p>Con la batería baja se apaga del todo y espera a que el sol la suba. Míralo en la sierra con «Cinco días sin sol», o <a href="invierno.html">pruébalo durante un invierno</a>. La V6.2 ya duerme y despierta bien en placa real en Faketec, Promicro + E22P y Xiao Kit. Para un repetidor que vaya a quedarse en el monte, de momento sigue mejor la V5.3.1.</p></div>
 <div><h3>Cuida la memoria flash</h3><p>Sin escrituras periódicas: solo graba cuando cambia algo que hay que conservar.</p></div>
 <div><h3>Se gobierna por radio</h3><p>Más de 60 órdenes <code>/nava</code>, por privado o por un canal cifrado de flota, sin subir al monte.</p></div>
 <div><h3>Repite cuando hace falta</h3><p><code>set_relay text</code> hace que un repetidor no se calle con los textos, sin convertirlo en ROUTER.</p></div></div></section>
-<section class="band two"><div><h2>Sacado del firmware</h2><p>Los tiempos de espera según la señal y el rol, cuándo un nodo cancela su repetición, <code>set_relay</code>, los saltos que no se gastan entre routers favoritos y qué órdenes <code>/nava</code> exigen <code>!ID</code>. Son las reglas de NavaTastic V6.1 sobre Meshtastic 2.8.3, reescritas para el navegador.</p></div>
-<div><h2>Inventado para la simulación</h2><p>El terreno, los nombres, el alcance de radio y los choques. Los favoritos de un CLIENT_BASE son aquí los nodos de mano a los que oye directamente. Sirve para comparar ideas, no para predecir la cobertura de tu malla.</p><p>La V6.1 está en pruebas. La malla de verdad se puede ver en el <a href="https://mapa.meshtastic.es/">mapa</a> y el <a href="https://meshview.meshtastic.es/">MeshView</a> de la comunidad, que han inspirado las vistas de alcance y tráfico y el aviso de nodos sin optimizar. La versión publicada está en <a href="https://github.com/EA2OY/NavaTasticV6">GitHub</a>.</p><p class="hint">NavaTastic es un proyecto independiente, sin vínculo oficial con Meshtastic ni con meshtastic.es.</p></div></section>
+<section class="band two"><div><h2>Sacado del firmware</h2><p>Los tiempos de espera según la señal y el rol, cuándo un nodo cancela su repetición, <code>set_relay</code>, los saltos que no se gastan entre routers favoritos y qué órdenes <code>/nava</code> exigen <code>!ID</code>. Son las reglas de NavaTastic V6.2 sobre Meshtastic 2.8.4, reescritas para el navegador.</p></div>
+<div><h2>Inventado para la simulación</h2><p>El terreno, los nombres, el alcance de radio y los choques. Los favoritos de un CLIENT_BASE son aquí los nodos de mano a los que oye directamente. Sirve para comparar ideas, no para predecir la cobertura de tu malla.</p><p>La V6.2 es una beta. La malla de verdad se puede ver en el <a href="https://mapa.meshtastic.es/">mapa</a> y el <a href="https://meshview.meshtastic.es/">MeshView</a> de la comunidad, que han inspirado las vistas de alcance y tráfico y el aviso de nodos sin optimizar. La versión publicada está en <a href="https://github.com/EA2OY/NavaTasticV6">GitHub</a>.</p><p class="hint">NavaTastic es un proyecto independiente, sin vínculo oficial con Meshtastic ni con meshtastic.es.</p></div></section>
 </main>
 <script src="motor.js"></script><script src="nodos.js"></script><script src="sierra.js"></script><script src="estanque.js"></script>
 <script>
@@ -133,7 +133,7 @@ function on(k,e){const t=mesh.t;
 function nueva(){mesh=new Mesh(nodes,{seed:Date.now()&65535,on});fx=[];lastP=null}
 function orden(n,p){const r=nava(n,p.data.line,p.data.v5);if(!r)return;const who=`<b>${esc(n.name)}</b> `;if(r.err)return log(who+esc(r.text));
  const [c,a]=r.cmd.split(' ');let m='OK (simulado): '+r.cmd;
- if(c==='ping')m='PONG';else if(c==='good_practices')m='OK: BUENAS PRACTICAS APLICADAS (NodeInfo/pos >= 72h, pos inteligente OFF, telemetria >= 24h)';else if(c==='status')m='NavaTastic '+(p.data.v5?'V5.3.1':'V6.1')+' | rol '+n.role+' | relay '+n.relay;
+ if(c==='ping')m='PONG';else if(c==='good_practices')m='OK: BUENAS PRACTICAS APLICADAS (NodeInfo/pos >= 72h, pos inteligente OFF, telemetria >= 24h)';else if(c==='status')m='NavaTastic '+(p.data.v5?'V5.3.1':'V6.2')+' | rol '+n.role+' | relay '+n.relay;
  else if(c==='set_relay'&&['normal','text','always'].includes(a)){n.relay=a;m='OK: SET_RELAY '+a}
  else if(c==='set_role'&&['client','mute','router'].includes(a)){n.role={client:'CLIENT',mute:'CLIENT_MUTE',router:'ROUTER'}[a];m='OK: ROL '+n.role}
  else if(c==='txoff'){n.txoff=true;m='OK: TX APAGADO'}else if(c==='txon'){n.txoff=false;m='OK: TX ENCENDIDO'}
@@ -165,7 +165,7 @@ function bocadillos(t){const g=S.g;while(bocas.length&&t-bocas[0].t>4200)bocas.s
 $('role').innerHTML=ROLES.map(r=>`<option>${r}</option>`).join('');
 const EJ=['ping','@router status','@a good_practices','!a7c40002 set_relay text','wipe CONFIRM','@a wipe CONFIRM'];$('ej').innerHTML=EJ.map(e=>`<button type="button">${e}</button>`).join('');
 $('ej').onclick=e=>{if(e.target.tagName==='BUTTON'){$('cmd').value='/nava '+e.target.textContent;$('f').requestSubmit()}};
-$('f').onsubmit=e=>{e.preventDefault();let l=$('cmd').value.trim();if(!l)return;if(!l.startsWith('/nava'))l='/nava '+l;const v5=$('ver').value==='5';log(`<em>${esc(sel.name)} (${v5?'V5.3.1':'V6.1'}) &gt; ${esc(l)}</em>`);if(!send(sel,'text',{line:l,v5}))log('El nodo seleccionado no puede emitir.')};
+$('f').onsubmit=e=>{e.preventDefault();let l=$('cmd').value.trim();if(!l)return;if(!l.startsWith('/nava'))l='/nava '+l;const v5=$('ver').value==='5';log(`<em>${esc(sel.name)} (${v5?'V5.3.1':'V6.2'}) &gt; ${esc(l)}</em>`);if(!send(sel,'text',{line:l,v5}))log('El nodo seleccionado no puede emitir.')};
 $('role').onchange=e=>{sel.role=e.target.value;plan='';side()};$('relay').onchange=e=>{sel.relay=e.target.value;plan='';side()};
 $('send').onclick=()=>send(sel,'text');$('vista').onchange=e=>{vista=e.target.value;if(vista==='traf')traf=true;side()};$('opt').onclick=()=>{const c=nodes.map(n=>({...n}));Nodos.planes['Como aconseja meshtastic.es'](c);nodes.forEach((n,i)=>{if(!Nodos.encaja(n)){n.role=c[i].role;n.relay=c[i].relay}});plan='';side()};$('traf').onclick=()=>{traf=!traf;side()};$('onoff').onclick=()=>{sel.off=!sel.off;sel.txoff=false;mesh.clear(sel);side()};$('sp').oninput=e=>{spd=+e.target.value;side()};
 window.Malla={nodos:()=>nodes,S:()=>S,mesh:()=>mesh,side:()=>side(),tema:()=>tema(),vel:v=>{const a=spd;spd=v;side();return a},send:n=>{bocas.length=0;return send(n,'text')},ver:()=>{vista='msg';S.fly(500,330,1);marca(0);side()},

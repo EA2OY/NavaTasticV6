@@ -1,4 +1,4 @@
-// Motor de malla. Reglas de repeticion tomadas de NavaTastic V6.1 (Meshtastic 2.8.3):
+// Motor de malla. Reglas de repeticion tomadas de NavaTastic V6.2 (Meshtastic 2.8.4):
 //   RadioInterface::getTxDelayMsecWeighted / getTxDelayMsecWeightedWorst, FloodingRouter::perhapsCancelDupe,
 //   RepeatScalingModule (umbral de duplicados), Router::shouldDecrementHopLimit, NavaRelay::neverCancel.
 // El terreno, la propagacion y las colisiones son un MODELO, no codigo del firmware.
@@ -26,6 +26,7 @@
     links() { const N = this.nodes; const p = n => ({ kind: n.kind, x: n.hx ?? n.x, y: n.hy ?? n.y }), Q = N.map(p); this.S = Q.map(a => Q.map(b => a === b ? -99 : snr(a, b))); }
     s(a, b) { return this.S[this.nodes.indexOf(a)][this.nodes.indexOf(b)]; }
     fav(n, m) { return n.role === 'CLIENT_BASE' && m && m !== n && m.kind === 'mano' && this.s(m, n) >= SNR_MIN; } // modelo: sus favoritos son los de mano que oye directos
+    favMano(n, m) { return !isRouter(m) && this.fav(n, m); } // V6.2: los favoritos con rol de router no cuentan para adelantarse ni para rellenar huecos
     at(t, f) { const e = { t, f }; let i = this.q.length; while (i && this.q[i - 1].t > t) i--; this.q.splice(i, 0, e); }
     run(until) { while (this.q.length && this.q[0].t <= until) { const e = this.q.shift(); this.t = e.t; e.f(); } this.t = until; }
     util() { const a = this.t - 60000; this.air = this.air.filter(x => x[1] > a); const ov = this.nodes.map((n, i) => this.air.reduce((s, x) => s + (x[2] === i || this.S[x[2]][i] >= SNR_MIN ? x[1] - Math.max(a, x[0]) : 0), 0)); return Math.min(100, Math.max(...ov, 0) / Math.min(60000, Math.max(8000, this.t)) * 100); }
@@ -50,7 +51,7 @@
         this.at(t1, () => { m.rx = m.rx.filter(x => x !== r); if (m.off) return; if (!r.ok) { this.coll++; this.on('coll', { n, m, f }); return; } this.recv(m, { ...f, relay: n, s, token: null, pasos: n === f.p.from ? 0 : (f.pasos || 0) + 1 }); });
       });
     }
-    early(n, f) { return n.role === 'ROUTER' || (this.fav(n, f.p.from) && f.relay === f.p.from); }
+    early(n, f) { return n.role === 'ROUTER' || (this.favMano(n, f.p.from) && f.relay === f.p.from); }
     recv(n, f) {
       const p = f.p;
       if (p.from === n) { this.on('ack', { n, f }); return; }
@@ -60,15 +61,16 @@
       const first = f.relay === p.from;
       const keep = !first && isRouter(n) && isRouter(f.relay) && f.relay.kind === 'rep'; // auto-favorito entre routers directos
       const c = cw(f.s), d = this.early(n, f) ? Math.floor(this.rand() * 2 * c) * SLOT : 2 * CWMAX * SLOT + Math.floor(this.rand() * 2 ** c) * SLOT;
-      this.queue(n, { ...f, hop: keep ? f.hop : f.hop - 1, dup: 0, late: false }, d);
+      this.queue(n, { ...f, hop: keep ? f.hop : f.hop - 1, dup: 0, late: false, oidos: new Set([f.relay]) }, d);
     }
     queue(n, f, d) { const tk = {}; f.token = tk; tk.f = f; n.queue.set(f.p.id, tk); this.at(this.t + d, () => { if (n.queue.get(f.p.id) === tk) this.fire(n, f); }); }
     dupe(n, f) {
-      const tk = n.queue.get(f.p.id); if (!tk) return; const q = tk.f;
+      const tk = n.queue.get(f.p.id); if (!tk) return; const q = tk.f; q.oidos.add(f.relay);
       const late = () => { if (q.late || this.early(n, q)) return; this.queue(n, { ...q, late: true }, 2 * CWMAX * SLOT + 2 ** cw(q.s) * SLOT); };
       const never = n.relay === 'always' || (n.relay === 'text' && f.p.kind === 'text') || n.role === 'ROUTER' || n.role === 'ROUTER_LATE';
       if (!never) {
-        const base = n.role === 'CLIENT_BASE' && this.nodes.some(m => this.fav(n, m) && m !== f.relay);
+        // CLIENT_BASE: nunca calla lo que viene de un favorito o va para el; en difusion, espera si a alguno no le ha oido el mensaje
+        const base = n.role === 'CLIENT_BASE' && (this.fav(n, f.p.from) || this.fav(n, f.p.to) || (!f.p.to && this.nodes.some(m => this.favMano(n, m) && !q.oidos.has(m))));
         if (base) late();
         else { q.dup++; if (q.dup >= ((f.p.kind === 'text' || f.p.to) && this.util() <= 10 ? 2 : 1)) { n.queue.delete(f.p.id); this.cancel++; this.on('cancel', { n, f }); } }
       }
